@@ -1,0 +1,39 @@
+# Example nginx site for a VPS: nginx terminates HTTPS and is the only thing reachable from the internet.
+# The website (next start) and the API listen on 127.0.0.1 only, so visitors can never reach them directly.
+#
+# Why X-Forwarded-For is *overwritten* here: the website passes the header on to the API unchanged, and the API uses
+# its last entry as the visitor's address (rate limits, sign-in alerts, audit log). Setting it to $remote_addr means a
+# visitor can't put a made-up address in it. If another proxy or load balancer sits in front of nginx, use
+# $proxy_add_x_forwarded_for instead and set TRUST_PROXY to the number of proxies in front of the website.
+#
+# Install: copy to /etc/nginx/sites-available/ibazzzar, adjust the domain and certificate paths, link it into
+# sites-enabled, then: nginx -t && systemctl reload nginx
+
+server {
+    listen 80;
+    server_name ibazzzar.com www.ibazzzar.com;
+    return 301 https://www.ibazzzar.com$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name www.ibazzzar.com;
+
+    ssl_certificate     /etc/letsencrypt/live/www.ibazzzar.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/www.ibazzzar.com/privkey.pem;
+
+    client_max_body_size 10m;   # product photos and RFQ documents (the API also checks sizes)
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 60s;
+    }
+}

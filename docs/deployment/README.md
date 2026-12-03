@@ -91,6 +91,25 @@ Use a separate database, bucket (and Redis, if used) with Razorpay test keys and
 2. Add a webhook for `payment.captured`, `order.paid`, `payment.failed` → `/api/payments/webhook`; set `RAZORPAY_WEBHOOK_SECRET`.
 3. Set `DEMO_PAYMENTS=false`. Run a test payment; confirm the order turns Paid and the webhook appears under Admin → Payments.
 
+## Client IP addresses (rate limits, sign-in alerts, audit log)
+
+**Never expose `next start` (port 3000) or the API (port 4000) directly to the internet.** Next.js passes a
+visitor's own `X-Forwarded-For` header on unchanged, so without a proxy in front a visitor could make up their address
+and slip past the per-address limits on sign-in and registration. (Per-account limits — 5 wrong passwords, 10 wrong
+two-step codes — still apply.)
+
+- **VPS:** put nginx in front and let the apps listen on 127.0.0.1 only — see `infra/nginx.conf.example`, which overwrites
+  the header with the real address. Leave `TRUST_PROXY=0`.
+- **cPanel (Passenger behind Apache/LiteSpeed)** and **Vercel/Render:** the platform's proxy adds the real address as the
+  last entry, which is the one the API uses. Leave `TRUST_PROXY=0`, or set it to the number of extra proxies (load
+  balancers) in front of the website.
+
+Check after going live: sign in from a phone on mobile data. The "new sign-in" email shows the IP address — it must be
+the phone's public address, not `127.0.0.1` or the server's. Then run
+`curl -s -X POST https://www.ibazzzar.com/api/auth/login -H 'Origin: https://www.ibazzzar.com' -H 'Content-Type: application/json' -H 'X-Forwarded-For: 1.2.3.4' -d '{"email":"x@example.com","password":"wrong-password"}'`
+31 times: the last calls must answer 429 (the limit followed your real address, not 1.2.3.4). `tests/client-ip.test.js`
+covers the API side.
+
 ## Monitoring
 
 - `GET /api/health` for uptime checks (returns 503 if the database is unreachable).
