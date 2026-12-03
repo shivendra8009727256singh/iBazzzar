@@ -50,7 +50,7 @@ export function registerCatalog(app, { prisma }) {
       LEFT JOIN LATERAL (SELECT url FROM product_media pm WHERE pm."catalogProductId" = cp.id ORDER BY "sortOrder" LIMIT 1) m ON true
       WHERE cp.status = 'APPROVED' GROUP BY cp."brandId"` : [];
     const info = new Map(extra.map((x) => [x.id, x]));
-    res.json({ brands: brands.map((b) => ({ id: b.id, name: b.name, slug: b.slug, logoUrl: b.logoUrl, verified: b.verified, products: b._count.products, category: info.get(b.id)?.category ?? null, fromPaise: info.get(b.id)?.fromPaise == null ? null : Number(info.get(b.id).fromPaise), image: info.get(b.id)?.image ?? null })) });
+    res.json({ brands: brands.map((b) => ({ id: b.id, name: b.name, slug: b.slug, logoUrl: b.logoUrl, description: b.description, verified: b.verified, products: b._count.products, category: info.get(b.id)?.category ?? null, fromPaise: info.get(b.id)?.fromPaise == null ? null : Number(info.get(b.id).fromPaise), image: info.get(b.id)?.image ?? null })) });
   });
 
   app.get('/api/products', async (req, res) => {

@@ -4,10 +4,10 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, Trash2, Merge, Plus } from 'lucide-react';
-import { api, del, patch, post, put } from '@/lib/api';
+import { ArrowDown, ArrowUp, ImagePlus, Trash2, Merge, Plus } from 'lucide-react';
+import { api, del, patch, post, put, upload } from '@/lib/api';
 import { formatDate, formatMoney, label, pct, rupeesToPaise } from '@/lib/format';
-import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox, Tabs } from '../ui';
+import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox, Tabs, useFormErrors } from '../ui';
 import { ActionButton, DataTable, Drawer, KV, Loadable, MiniStats, NotesPanel, Panel, Section, Table, attempt, useAdminTable, useOpenParam, useUrlState, type Column, type ListResponse } from './kit';
 import type { Can } from './people';
 
@@ -320,34 +320,92 @@ export function Categories({ can }: { can: Can }) {
 }
 
 // ───────────── Brands ─────────────
-type BrandRow = { id: string; name: string; slug: string; verified: boolean; logoUrl: string | null; products: number; createdAt: string };
+type BrandRow = { id: string; name: string; slug: string; verified: boolean; logoUrl: string | null; description: string | null; products: number; createdAt: string };
+type BrandForm = { id?: string; name: string; verified: boolean; description: string; logoUrl: string | null };
+const BRAND_DESCRIPTION_MAX = 500;
+
+/** New / edit brand: name, logo (upload, replace, remove), short description, verified badge. */
+function BrandEditor({ form, setForm, onSaved }: { form: BrandForm; setForm: (f: BrandForm) => void; onSaved: () => void }) {
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const errors = useFormErrors();
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    try { const r = await upload<{ url: string }>('/admin/brands/logo', file, { 'X-File-Name': file.name }); setForm({ ...form, logoUrl: r.url }); } catch (err) { toast.error((err as Error).message); } finally { setUploading(false); }
+  };
+  const save = async () => {
+    setSaving(true); errors.clear();
+    const body = { name: form.name, verified: form.verified, description: form.description, logoUrl: form.logoUrl };
+    try { await (form.id ? patch(`/admin/brands/${form.id}`, body) : post('/admin/brands', body)); toast.success('Brand saved'); onSaved(); } catch (err) { errors.set(err); } finally { setSaving(false); }
+  };
+  const initials = form.name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?';
+  return (
+    <div className="grid gap-4">
+      {errors.message && <Alert>{errors.message}</Alert>}
+      <Field label="Name" error={errors.field('name')}><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+      <div className="grid gap-2">
+        <span className="label">Logo</span>
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-mint text-forest font-display text-xl font-bold">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {form.logoUrl ? <img src={form.logoUrl} alt={`${form.name || 'Brand'} logo`} className="size-full object-contain bg-white p-2" /> : initials}
+          </span>
+          <div className="grid gap-2">
+            <div className="flex flex-wrap gap-2">
+              <label className="btn btn-outline btn-sm cursor-pointer">
+                <ImagePlus size={15} />{uploading ? 'Uploading…' : form.logoUrl ? 'Replace logo' : 'Upload logo'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={uploading} onChange={pick} />
+              </label>
+              {form.logoUrl && <Button size="sm" variant="ghost" onClick={() => setForm({ ...form, logoUrl: null })}><Trash2 size={15} />Remove</Button>}
+            </div>
+            <p className="hint">JPEG, PNG or WebP, at least 64 × 64 px; a square logo on a plain background looks best. Without a logo the site shows the brand’s initials.</p>
+          </div>
+        </div>
+        {errors.field('logoUrl') && <p className="error-text">{errors.field('logoUrl')}</p>}
+      </div>
+      <Field label="Description" hint={`${form.description.length}/${BRAND_DESCRIPTION_MAX} · shown on the brands page and the brand’s products`} error={errors.field('description')}>
+        <Textarea rows={3} maxLength={BRAND_DESCRIPTION_MAX} placeholder="e.g. Handwoven cotton home textiles from Karnataka, made by family-run looms since 1987." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+      </Field>
+      <Checkbox checked={form.verified} onChange={(e) => setForm({ ...form, verified: e.target.checked })} label="Verified brand (documents checked)" />
+      <Button loading={saving} disabled={form.name.trim().length < 2 || uploading} onClick={save}>Save</Button>
+    </div>
+  );
+}
+
 export function Brands() {
   const list = useAdminTable<ListResponse & { brands: BrandRow[] }>('/admin/brands', ['verified'], { sort: 'name', dir: 'asc' });
-  const [form, setForm] = useState<{ id?: string; name: string; verified: boolean } | null>(null);
+  const [form, setForm] = useState<BrandForm | null>(null);
   const [merging, setMerging] = useState<BrandRow | null>(null);
   const [target, setTarget] = useState('');
   const all = useQuery({ queryKey: ['admin', 'brands-all'], queryFn: () => api<{ brands: BrandRow[] }>('/admin/brands?limit=100&sort=name&dir=asc'), enabled: !!merging });
   const columns: Column<BrandRow>[] = [
-    { key: 'name', label: 'Brand', sort: 'name', always: true, render: (b) => <span className="font-semibold">{b.name}</span> },
+    { key: 'name', label: 'Brand', sort: 'name', always: true, render: (b) => (
+      <span className="flex items-center gap-3 min-w-0">
+        <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-mint text-[12px] font-bold text-forest">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {b.logoUrl ? <img src={b.logoUrl} alt="" className="size-full object-contain bg-white p-1" /> : b.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}
+        </span>
+        <span className="min-w-0"><span className="font-semibold block">{b.name}</span>{b.description && <span className="block max-w-[320px] truncate text-xs text-muted" title={b.description}>{b.description}</span>}</span>
+      </span>
+    ) },
     { key: 'products', label: 'Products', sort: 'products', className: 'text-right', render: (b) => <Link href={`/admin/products?q=${encodeURIComponent(b.name)}`} className="hover:underline">{b.products}</Link> },
     { key: 'verified', label: 'Verified', render: (b) => (b.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="neutral">No</Badge>) },
     { key: 'created', label: 'Added', sort: 'created', render: (b) => formatDate(b.createdAt) },
     { key: 'actions', label: 'Actions', always: true, render: (b) => <span className="flex flex-wrap gap-1">
-      <Button size="sm" variant="ghost" onClick={() => setForm({ id: b.id, name: b.name, verified: b.verified })}>Edit</Button>
+      <Button size="sm" variant="ghost" onClick={() => setForm({ id: b.id, name: b.name, verified: b.verified, description: b.description ?? '', logoUrl: b.logoUrl })}>Edit</Button>
       <Button size="sm" variant="ghost" onClick={async () => { if (await attempt(() => patch(`/admin/brands/${b.id}`, { verified: !b.verified }), b.verified ? 'Badge removed' : 'Marked verified')) list.refetch(); }}>{b.verified ? 'Unverify' : 'Verify'}</Button>
       <Button size="sm" variant="ghost" onClick={() => { setMerging(b); setTarget(''); }}>Merge</Button>
       {!b.products && <ConfirmButton variant="ghost" danger title={`Delete “${b.name}”?`} confirmLabel="Delete" onConfirm={async () => { if (await attempt(() => del(`/admin/brands/${b.id}`), 'Deleted')) list.refetch(); }}>Delete</ConfirmButton>}
     </span> },
   ];
   return (
-    <Section title="Brands" description="Mark a brand verified only after checking trademark ownership or authorised-reseller documents. Merge spelling variants into one brand." actions={<Button onClick={() => setForm({ name: '', verified: false })}><Plus size={15} />New brand</Button>}>
+    <Section title="Brands" description="Mark a brand verified only after checking trademark ownership or authorised-reseller documents. Merge spelling variants into one brand." actions={<Button onClick={() => setForm({ name: '', verified: false, description: '', logoUrl: null })}><Plus size={15} />New brand</Button>}>
       <DataTable tableId="brands" query={list} rows={list.data?.brands} columns={columns} search="Brand name" dateFilter={false} filters={[{ key: 'verified', label: 'Verified', options: [['yes', 'Verified'], ['no', 'Not verified']] }]} />
       <Modal open={!!form} onOpenChange={(o) => !o && setForm(null)} title={form?.id ? 'Edit brand' : 'New brand'}>
-        {form && <div className="grid gap-4">
-          <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Checkbox checked={form.verified} onChange={(e) => setForm({ ...form, verified: e.target.checked })} label="Verified brand (documents checked)" />
-          <Button onClick={async () => { if (await attempt(() => (form.id ? patch(`/admin/brands/${form.id}`, { name: form.name, verified: form.verified }) : post('/admin/brands', { name: form.name, verified: form.verified })), 'Saved')) { setForm(null); list.refetch(); } }}>Save</Button>
-        </div>}
+        {form && <BrandEditor form={form} setForm={setForm} onSaved={() => { setForm(null); list.refetch(); }} />}
       </Modal>
       <Modal open={!!merging} onOpenChange={(o) => !o && setMerging(null)} title={`Merge “${merging?.name}” into another brand`} description="Its products move to the brand you choose, and this brand is deleted.">
         {merging && <div className="grid gap-4">

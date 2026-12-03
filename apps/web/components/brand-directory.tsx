@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { BadgeCheck, Search, ArrowRight, X, Crown, ShieldCheck, FileCheck2, PackageCheck, Store, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { cn, formatMoney } from '@/lib/format';
 
-export type BrandCard = { id: string; name: string; slug: string; verified: boolean; products: number; logoUrl: string | null; category: string | null; fromPaise: number | null; image: string | null };
+export type BrandCard = { id: string; name: string; slug: string; verified: boolean; products: number; logoUrl: string | null; description?: string | null; category: string | null; fromPaise: number | null; image: string | null };
 
 // Each brand keeps the same colours everywhere (derived from its name).
 const PALETTE = [
@@ -19,13 +19,23 @@ const PALETTE = [
 const pal = (name: string) => PALETTE[[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % PALETTE.length];
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
-function Monogram({ b, className }: { b: BrandCard; className?: string }) {
-  const p = pal(b.name);
+/**
+ * A brand's mark: its uploaded logo, or — when there is none — its initials in the brand's own colours (the same
+ * colours everywhere). Used on the brands page, the homepage and the brand's product listing.
+ */
+export function BrandMark({ name, logoUrl, className }: { name: string; logoUrl?: string | null; className?: string }) {
+  const p = pal(name);
+  // The logo fills the circle, which needs a positioned box; callers may place it absolutely themselves.
+  const positioned = className?.includes('absolute') ? '' : 'relative';
   return (
-    <span className={cn('grid place-items-center overflow-hidden rounded-full bg-white shadow-card ring-4 ring-white shrink-0', className)}>
-      {b.logoUrl ? <Image src={b.logoUrl} alt="" fill sizes="80px" className="object-contain p-2" unoptimized /> : <span className={cn('font-display font-bold', p.ink)}>{initials(b.name)}</span>}
+    <span className={cn('grid place-items-center overflow-hidden rounded-full bg-white shadow-card ring-4 ring-white shrink-0', positioned, !logoUrl && p.bg, className)}>
+      {logoUrl ? <Image src={logoUrl} alt={`${name} logo`} fill sizes="96px" className="object-contain p-2" unoptimized /> : <span className={cn('font-display font-bold', p.ink)} aria-hidden>{initials(name)}</span>}
     </span>
   );
+}
+
+function Monogram({ b, className }: { b: BrandCard; className?: string }) {
+  return <BrandMark name={b.name} logoUrl={b.logoUrl} className={className} />;
 }
 
 function BrandTile({ b, anchor }: { b: BrandCard; anchor?: string }) {
@@ -41,6 +51,7 @@ function BrandTile({ b, anchor }: { b: BrandCard; anchor?: string }) {
       <div className="px-3 sm:px-4 pt-7 sm:pt-8 pb-4 flex-1 flex flex-col">
         <p className="font-semibold text-[15px] sm:text-[16px] leading-tight group-hover:text-forest">{b.name}</p>
         <p className="text-[12.5px] text-muted mt-0.5">{b.category ?? 'Multiple categories'}</p>
+        {b.description && <p className="text-[12.5px] text-ink/75 mt-1.5 leading-snug line-clamp-2" title={b.description}>{b.description}</p>}
         <div className="mt-auto pt-3 flex items-end justify-between gap-2">
           <span className="text-[12.5px] text-muted leading-snug">{b.products} product{b.products === 1 ? '' : 's'}{b.fromPaise != null && <><br /><span className="text-ink font-bold text-[14px]">from {formatMoney(b.fromPaise)}</span></>}</span>
           <span className="size-9 rounded-full bg-mint text-forest grid place-items-center group-hover:bg-forest group-hover:text-white group-hover:-rotate-45 transition"><ArrowRight size={16} /></span>
@@ -104,7 +115,9 @@ export function BrandDirectory({ brands }: { brands: BrandCard[] }) {
           <div className="flex w-max gap-3 animate-[brand-marquee_40s_linear_infinite] hover:[animation-play-state:paused] motion-reduce:animate-none">
             {wall.map((b, i) => (
               <span key={`${b.id}:${i}`} className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] border border-white/12 pl-1.5 pr-4 py-1.5 text-sm font-semibold whitespace-nowrap">
-                <span className={cn('size-7 rounded-full bg-white grid place-items-center text-[11px] font-bold', pal(b.name).ink)}>{initials(b.name)}</span>{b.name}{b.verified && <BadgeCheck size={14} className="text-gold-light" />}
+                <span className={cn('relative size-7 overflow-hidden rounded-full bg-white grid place-items-center text-[11px] font-bold', pal(b.name).ink)}>
+                  {b.logoUrl ? <Image src={b.logoUrl} alt="" fill sizes="28px" className="object-contain p-0.5" unoptimized /> : initials(b.name)}
+                </span>{b.name}{b.verified && <BadgeCheck size={14} className="text-gold-light" />}
               </span>
             ))}
           </div>
@@ -124,6 +137,7 @@ export function BrandDirectory({ brands }: { brands: BrandCard[] }) {
                 <div className="mt-4 flex items-center gap-3"><Monogram b={hero} className="relative size-14 text-lg ring-white/30" /></div>
                 <h3 className="font-display text-[32px] md:text-[44px] leading-none mt-3">{hero.name}</h3>
                 <p className="text-white/80 mt-2">{hero.category ?? 'Multiple categories'} · {hero.products} products</p>
+                {hero.description && <p className="text-white/90 mt-2 text-sm leading-relaxed line-clamp-3">{hero.description}</p>}
               </div>
               <div className="relative flex flex-wrap items-center gap-3 mt-6">
                 {hero.fromPaise != null && <span className="rounded-full bg-white/15 px-4 py-2 text-sm font-semibold">From {formatMoney(hero.fromPaise)}</span>}

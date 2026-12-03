@@ -9,6 +9,7 @@ import { cn } from '@/lib/format';
 import { ProductGrid } from '@/components/product-card';
 import { FilterSidebar, FilterSheet, SortSelect, ActiveFilters, QuickFilters, type Facets } from '@/components/filters';
 import { Empty } from '@/components/ui';
+import { BrandMark, type BrandCard } from '@/components/brand-directory';
 
 type Search = Record<string, string | string[] | undefined>;
 type Result = { products: Product[]; total: number; page: number; pages: number; facets: Facets };
@@ -50,17 +51,21 @@ function Pager({ page, pages, href }: { page: number; pages: number; href: (p: n
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
   const query = toQuery(sp);
-  const [result, cats] = await Promise.all([
+  // Showing one brand's products (from a brand card): the page introduces the brand with its logo and description.
+  const brandSlug = typeof sp.brand === 'string' && !sp.brand.includes(',') ? sp.brand : null;
+  const [result, cats, brands] = await Promise.all([
     serverApi<Result>(`/products?${query.toString()}`),
     tryServerApi<{ categories: Category[] }>('/categories', { revalidate: 300 }),
+    brandSlug ? tryServerApi<{ brands: BrandCard[] }>('/brands', { revalidate: 300 }) : Promise.resolve(null),
   ]);
+  const brand = brandSlug ? brands?.brands.find((b) => b.slug === brandSlug) ?? null : null;
   const categories = cats?.categories ?? [];
   const top = categories.filter((c) => !c.parentId);
   const cat = categories.find((c) => c.slug === sp.category);
   const q = typeof sp.q === 'string' ? sp.q : '';
-  const title = q ? `Results for “${q}”` : cat?.name ?? 'All products';
-  const eyebrow = q ? 'Search results' : cat ? 'Department' : 'The IBazzzar store';
-  const subtitle = q ? `${result.total.toLocaleString('en-IN')} matching products from verified sellers` : cat?.description ?? 'Everyday essentials to bulk supplies, from verified Indian sellers, with GST invoices on every order.';
+  const title = q ? `Results for “${q}”` : cat?.name ?? brand?.name ?? 'All products';
+  const eyebrow = q ? 'Search results' : cat ? 'Department' : brand ? (brand.verified ? 'Verified brand' : 'Brand') : 'The IBazzzar store';
+  const subtitle = q ? `${result.total.toLocaleString('en-IN')} matching products from verified sellers` : cat?.description ?? (brand ? brand.description || `${result.total.toLocaleString('en-IN')} ${brand.name} product${result.total === 1 ? '' : 's'} from verified sellers.` : 'Everyday essentials to bulk supplies, from verified Indian sellers, with GST invoices on every order.');
   const base = new URLSearchParams(query);
   base.delete('page');
   const pageHref = (p: number) => { const n = new URLSearchParams(base); if (p > 1) n.set('page', String(p)); return `/products${n.size ? `?${n.toString()}` : ''}`; };
@@ -91,8 +96,11 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div className="min-w-0 max-w-2xl">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 ring-1 ring-white/15 px-3 py-1 text-[11.5px] font-bold uppercase tracking-[0.14em] text-gold-light">{eyebrow}</span>
-              <h1 className="mt-2.5 text-[30px] md:text-[42px] leading-[1.05] text-white">{title}</h1>
-              <p className="mt-2 text-[14.5px] text-white/70 line-clamp-2">{subtitle}</p>
+              <div className="mt-2.5 flex items-center gap-3 md:gap-4">
+                {brand && !q && !cat && <BrandMark name={brand.name} logoUrl={brand.logoUrl} className="size-14 md:size-16 text-lg md:text-xl ring-white/30" />}
+                <h1 className="text-[30px] md:text-[42px] leading-[1.05] text-white min-w-0">{title}</h1>
+              </div>
+              <p className={cn('mt-2 text-[14.5px] text-white/70', brand && !q && !cat ? 'line-clamp-3' : 'line-clamp-2')}>{subtitle}</p>
             </div>
             <div className="flex gap-2.5">
               {stats.map(([Icon, value, unit]) => (

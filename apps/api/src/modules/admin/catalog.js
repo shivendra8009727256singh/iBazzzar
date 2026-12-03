@@ -1,4 +1,5 @@
 // Admin: catalogue — moderation, products, listings, categories, tax classes, brands, inventory and reviews.
+import express from 'express';
 import { z } from 'zod';
 import { DomainError } from '../../../../../packages/shared/src/index.js';
 import { uuid } from '../../../../../packages/validation/src/index.js';
@@ -12,6 +13,10 @@ import { loadListingsWhere } from '../../services/catalog.js';
 import { buildSearchText } from '../../services/products.js';
 import * as inventory from '../../services/inventory.js';
 import { notesFor } from './people.js';
+import { processImage, MAX_IMAGE_BYTES } from '../../services/media.js';
+
+/** Longest brand description (a short introduction, not a page). */
+export const BRAND_DESCRIPTION_MAX = 500;
 
 const m = toPaise;
 const reason = z.string().trim().min(5, 'Please give a short reason (at least 5 characters)').max(300);
@@ -25,7 +30,7 @@ async function rebuildSearchText(tx, productId) {
   });
 }
 
-export function registerAdminCatalog(app, { prisma }) {
+export function registerAdminCatalog(app, { prisma, storage }) {
   const catalogue = requireStaff('catalogue.manage');
 
   // ───────────── Moderation ─────────────
@@ -380,12 +385,32 @@ export function registerAdminCatalog(app, { prisma }) {
       prisma.brand.findMany({ where, orderBy: p.orderBy, skip: p.skip, take: p.take, include: { _count: { select: { products: true } } } }),
       prisma.brand.count({ where }),
     ]);
-    const brands = rows.map((b) => ({ id: b.id, name: b.name, slug: b.slug, verified: b.verified, logoUrl: b.logoUrl, products: b._count.products, createdAt: b.createdAt }));
-    sendList(res, p, { key: 'brands', rows: brands, total, filename: 'brands', toCsvRow: (b) => ({ name: b.name, verified: b.verified ? 'yes' : 'no', products: b.products }) });
+    const brands = rows.map((b) => ({ id: b.id, name: b.name, slug: b.slug, verified: b.verified, logoUrl: b.logoUrl, description: b.description, products: b._count.products, createdAt: b.createdAt }));
+    sendList(res, p, { key: 'brands', rows: brands, total, filename: 'brands', toCsvRow: (b) => ({ name: b.name, verified: b.verified ? 'yes' : 'no', products: b.products, description: b.description ?? '' }) });
   });
-  const brandInput = z.object({ name: z.string().trim().min(2).max(80), verified: z.boolean(), logoUrl: z.string().max(300).nullable() }).partial();
+  const brandInput = z.object({
+    name: z.string().trim().min(2).max(80),
+    verified: z.boolean(),
+    // Empty text clears the description; null removes the logo.
+    description: z.string().trim().max(BRAND_DESCRIPTION_MAX, `Keep it under ${BRAND_DESCRIPTION_MAX} characters`).transform((v) => v || null).nullable(),
+    logoUrl: z.string().max(400).nullable(),
+  }).partial();
+  /** A logo must be an image uploaded through the console, never an outside link (it is shown to every visitor). */
+  const checkLogo = async (logoUrl) => {
+    if (!logoUrl) return;
+    if (!await prisma.mediaAsset.findFirst({ where: { url: logoUrl, ownerType: 'PLATFORM' } })) throw new DomainError('Upload the logo here instead of pasting a link', 400, { logoUrl: 'Upload the logo' });
+  };
+  /** Brand logo upload. Re-encoded (strips anything hidden in the file); logos can be small, so the minimum is 64px. */
+  app.post('/api/admin/brands/logo', catalogue, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }), async (req, res) => {
+    const image = await processImage(req.body, { minSize: 64, maxSize: 600 });
+    const stored = await storage.put(image.data, image.mime);
+    const asset = await prisma.mediaAsset.create({ data: { ownerType: 'PLATFORM', uploadedBy: req.user.id, storageKey: stored.key, url: stored.url, mime: image.mime, width: image.width, height: image.height, bytes: image.data.length, originalName: String(req.get('x-file-name') || '').slice(0, 120) || 'Brand logo' } });
+    await audit(prisma, { actorId: req.user.id, action: 'brand.logo-uploaded', entityType: 'media', entityId: asset.id });
+    res.status(201).json({ url: asset.url, width: asset.width, height: asset.height });
+  });
   app.post('/api/admin/brands', catalogue, async (req, res) => {
     const input = brandInput.required({ name: true }).parse(req.body);
+    await checkLogo(input.logoUrl);
     if (await prisma.brand.findFirst({ where: { name: { equals: input.name, mode: 'insensitive' } } })) throw new DomainError('This brand already exists', 409, { name: 'Already exists' });
     const brand = await prisma.brand.create({ data: { ...input, slug: slugify(input.name) } });
     await audit(prisma, { actorId: req.user.id, action: 'brand.created', entityType: 'brand', entityId: brand.id });
@@ -394,6 +419,7 @@ export function registerAdminCatalog(app, { prisma }) {
   app.patch('/api/admin/brands/:id', catalogue, async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = brandInput.parse(req.body);
+    await checkLogo(input.logoUrl);
     if (input.name && await prisma.brand.findFirst({ where: { id: { not: id }, name: { equals: input.name, mode: 'insensitive' } } })) throw new DomainError('Another brand already has this name. Merge them instead.', 409, { name: 'Already exists' });
     const brand = await prisma.brand.update({ where: { id }, data: { ...input, ...(input.name ? { slug: slugify(input.name) } : {}) } });
     await audit(prisma, { actorId: req.user.id, action: 'brand.updated', entityType: 'brand', entityId: id, metadata: input });

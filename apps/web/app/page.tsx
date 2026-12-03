@@ -23,7 +23,7 @@ type HomeDeal = { enabled: boolean; promotionId: string; label: string; ctaLabel
 const HOME_DEAL_DEFAULTS: HomeDeal = { enabled: true, promotionId: '', label: 'Deal of the day', ctaLabel: 'All deals', bgFrom: '#5c1010', bgVia: '#b42318', bgTo: '#e0892b', showTimer: true, showOtherDeals: true };
 type Deals = { deals: { id: string; name: string; description: string; discountBps: number; startsAt: string; endsAt: string; live: boolean; products: Product[] }[] };
 type Offer = { code: string; description: string; kind: string; value: number; minOrderPaise: number; endsAt: string };
-type Brand = { id: string; name: string; slug: string; verified: boolean; products: number; image: string | null; category: string | null };
+type Brand = { id: string; name: string; slug: string; verified: boolean; products: number; image: string | null; logoUrl: string | null; category: string | null };
 
 const ICONS: Record<string, typeof Cpu> = {
   electronics: Cpu, fashion: Shirt, grocery: Apple, 'home-and-living': Sofa, 'beauty-and-personal-care': Sparkles, furniture: Armchair,
@@ -195,7 +195,8 @@ export default async function HomePage() {
               {topBrands.map((b, i) => (
                 <Link key={b.id} href={`/products?brand=${b.slug}`} className="group shrink-0 w-[120px] lg:w-auto rounded-2xl border border-line p-3 pt-4 flex flex-col items-center text-center gap-2 hover:border-gold hover:shadow-card hover:-translate-y-0.5 transition">
                   <span className={cn('relative size-16 rounded-full overflow-hidden grid place-items-center ring-4 ring-white shadow-card', CAT_TONES[i % CAT_TONES.length])}>
-                    {b.image ? <Image src={b.image} alt="" fill sizes="64px" className="object-contain p-3 group-hover:scale-110 transition" unoptimized={b.image.startsWith('/api/')} /> : <span className="font-display font-bold text-lg">{b.name.slice(0, 2)}</span>}
+                    {/* The brand's own logo first, then a photo of one of its products, then its initials. */}
+                    {b.logoUrl ? <Image src={b.logoUrl} alt={`${b.name} logo`} fill sizes="64px" className="object-contain p-2 bg-white group-hover:scale-110 transition" unoptimized /> : b.image ? <Image src={b.image} alt="" fill sizes="64px" className="object-contain p-3 group-hover:scale-110 transition" unoptimized={b.image.startsWith('/api/')} /> : <span className="font-display font-bold text-lg">{b.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>}
                   </span>
                   <span className="text-[13px] font-semibold leading-tight flex items-center gap-1">{b.name}{b.verified && <BadgeCheck size={13} className="text-forest shrink-0" aria-label="Verified" />}</span>
                   <span className="text-[11px] text-muted">{b.products} products</span>

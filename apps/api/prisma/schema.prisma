@@ -703,7 +703,10 @@ model Brand {
   id        String           @id @default(uuid()) @db.Uuid
   name      String           @unique
   slug      String           @unique
-  logoUrl   String?
+  /// Uploaded by staff (a platform media file); the storefront shows initials when there is none.
+  logoUrl     String?
+  /// A short introduction shown on the brands page and the brand's product listing.
+  description String?
   verified  Boolean          @default(false)
   createdAt DateTime         @default(now()) @db.Timestamptz(3)
   products  CatalogProduct[]
