@@ -1,8 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { UserPlus, Layers, Pencil } from 'lucide-react';
+import { UserPlus, Layers, Pencil, LogOut } from 'lucide-react';
+import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { api, post, patch, del } from '@/lib/api';
 import { formatDate, formatMoney, rupeesToPaise } from '@/lib/format';
 import { useSession } from '@/components/providers';
@@ -76,15 +78,25 @@ export default function TeamPage() {
   const { user } = useSession();
   const { data, refetch } = useQuery({ queryKey: ['business-overview'], queryFn: () => api<Overview>('/business/overview') });
   const { data: depts, refetch: refetchDepts } = useQuery({ queryKey: ['business-departments'], queryFn: () => api<{ departments: Dept[] }>('/business/departments') });
+  const isOwner = data?.role === 'OWNER';
+  const { data: pending, refetch: refetchInvites } = useQuery({ queryKey: ['business-invitations'], queryFn: () => api<{ invitations: PendingInvite[] }>('/business/invitations'), enabled: isOwner });
   const [invite, setInvite] = useState({ email: '', role: 'BUYER' });
   const [limit, setLimit] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const errors = useFormErrors();
+  const router = useRouter();
+  const qc = useQueryClient();
   if (!data) return <Spinner />;
-  const owner = data.role === 'OWNER';
+  const owner = isOwner;
   const add = async () => {
     setBusy('add'); errors.clear();
-    try { await post('/business/members', invite); toast.success('Team member added'); setInvite({ email: '', role: 'BUYER' }); refetch(); } catch (e) { errors.set(e); } finally { setBusy(null); }
+    try { await post('/business/members', invite); toast.success(`Invitation sent to ${invite.email}`); setInvite({ email: '', role: 'BUYER' }); refetchInvites(); } catch (e) { errors.set(e); } finally { setBusy(null); }
+  };
+  const leave = async () => {
+    await post('/business/leave');
+    toast.success('You left this business account');
+    await qc.invalidateQueries();
+    router.push('/account');
   };
   const saveLimit = async () => {
     setBusy('limit');
@@ -113,14 +125,21 @@ export default function TeamPage() {
         <Departments owner={owner} onChange={() => { refetch(); refetchDepts(); }} />
         {owner && (
           <section className="card card-pad grid gap-4 max-w-2xl">
-            <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Add a colleague</h2>
+            <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Invite a colleague</h2>
             {errors.message && <Alert>{errors.message}</Alert>}
-            <p className="text-sm text-muted">They need an IBazzzar account first. We never create accounts on someone’s behalf.</p>
+            <p className="text-sm text-muted">We email them an invitation. They join only after they accept it from their IBazzzar account (they can create one with this email). Invitations expire after 14 days.</p>
             <div className="grid gap-3 sm:grid-cols-[1fr_160px_auto] items-end">
               <Field label="Their email" error={errors.field('email')}><Input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></Field>
               <Field label="Role"><Select value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}><option value="BUYER">Buyer</option><option value="APPROVER">Approver</option></Select></Field>
-              <Button loading={busy === 'add'} onClick={add}>Add</Button>
+              <Button loading={busy === 'add'} onClick={add} disabled={!invite.email.includes('@')}>Send invitation</Button>
             </div>
+            <PendingInvites invites={pending?.invitations} revokePath={(id) => `/business/invitations/${id}`} onChange={refetchInvites} />
+          </section>
+        )}
+        {!owner && (
+          <section className="card card-pad flex flex-wrap items-center justify-between gap-3 max-w-2xl">
+            <div><h2 className="text-lg">Leave this business account</h2><p className="text-sm text-muted">You’ll lose access to its requests, purchase orders and orders. The owner can invite you again.</p></div>
+            <ConfirmButton variant="outline" danger title="Leave this business account?" body="You’ll stop seeing its requests, purchase orders and orders." confirmLabel="Leave" onConfirm={leave}><LogOut size={15} />Leave</ConfirmButton>
           </section>
         )}
         <section className="card card-pad grid gap-3 max-w-2xl">

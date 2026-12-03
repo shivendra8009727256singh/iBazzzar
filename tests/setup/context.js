@@ -78,6 +78,16 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl 
       if (res.status !== 200) throw new Error(`admin login failed: ${res.status} ${JSON.stringify(res.body)}`);
       return { agent, user: { ...res.body.user, id: user.id }, email: ADMIN_EMAIL };
     },
+    /** The invited person confirms their email (as they would from the link) and accepts every invitation waiting for them. */
+    async acceptInvitations(member) {
+      await prisma.user.update({ where: { id: member.user.id }, data: { emailVerifiedAt: new Date() } });
+      const { invitations } = (await member.agent.get('/api/account/invitations')).body;
+      for (const inv of invitations) {
+        const res = await member.agent.post(`/api/account/invitations/${inv.id}/accept`).send({});
+        if (res.status !== 200) throw new Error(`accept failed: ${res.status} ${JSON.stringify(res.body)}`);
+      }
+      return invitations.length;
+    },
     /** Approves every pending store and organisation so tests can focus on the flow under test. */
     async approveAll() {
       await prisma.sellerStore.updateMany({ where: { status: 'PENDING' }, data: { status: 'APPROVED' } });

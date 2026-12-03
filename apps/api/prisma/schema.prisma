@@ -29,6 +29,13 @@ enum StaffRole {
   SUPPORT
 }
 
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+}
+
 enum ApprovalStatus {
   PENDING
   APPROVED
@@ -397,6 +404,7 @@ model Organization {
   updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
 
   members          OrganizationMember[]
+  invitations      TeamInvitation[]
   departments      OrgDepartment[]
   verifications    OrganizationVerification[]
   approvalPolicy   BusinessApprovalPolicy?
@@ -470,6 +478,29 @@ model JobRun {
   @@map("job_runs")
 }
 
+/// An invitation to join a business team (organizationId) or a seller store's staff (storeId). The person joins only
+/// when they accept it from an account whose confirmed email matches. Expiry is read from expiresAt.
+model TeamInvitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String?          @db.Uuid
+  storeId        String?          @db.Uuid
+  email          String
+  role           String
+  status         InvitationStatus @default(PENDING)
+  invitedBy      String           @db.Uuid
+  acceptedBy     String?          @db.Uuid
+  expiresAt      DateTime         @db.Timestamptz(3)
+  respondedAt    DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  store          SellerStore?     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([email, status])
+  @@index([organizationId, status])
+  @@index([storeId, status])
+  @@map("team_invitations")
+}
+
 model SentReminder {
   kind     String
   entityId String   @db.Uuid
@@ -535,6 +566,7 @@ model SellerStore {
 
   primaryCategory Category?            @relation(fields: [primaryCategoryId], references: [id])
   members         SellerMember[]
+  invitations     TeamInvitation[]
   verifications   SellerVerification[]
   payoutAccount   SellerPayoutAccount?
   listings        SellerListing[]

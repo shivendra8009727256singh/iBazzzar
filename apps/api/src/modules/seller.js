@@ -7,7 +7,7 @@ import {
 } from '../../../../packages/validation/src/index.js';
 import { requireSeller } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit, notify } from '../lib/audit.js';
+import { audit } from '../lib/audit.js';
 import { encrypt } from '../lib/security.js';
 import { pageParams, ilike } from '../lib/http.js';
 import { processImage, MAX_IMAGE_BYTES } from '../services/media.js';
@@ -16,6 +16,7 @@ import * as products from '../services/products.js';
 import * as orders from '../services/orders.js';
 import * as inventory from '../services/inventory.js';
 import * as b2b from '../services/b2b.js';
+import * as invitations from '../services/invitations.js';
 import { shipmentFlow } from '../integrations/shipping.js';
 import { getSetting } from '../services/settings.js';
 import { poView } from './business.js';
@@ -48,7 +49,7 @@ function parcelView(so) {
 }
 const parcelInclude = { order: true, items: true, invoice: true, shipments: { include: { events: { orderBy: { occurredAt: 'asc' } } } } };
 
-export function registerSeller(app, { prisma, storage, shipping, config }) {
+export function registerSeller(app, { prisma, storage, shipping, config, limits }) {
   const seller = requireSeller();
   const owner = requireSeller({ owner: true });
 
@@ -356,20 +357,35 @@ export function registerSeller(app, { prisma, storage, shipping, config }) {
 
   // ───────────── Team ─────────────
   app.get('/api/seller/staff', owner, async (req, res) => {
-    const rows = await prisma.sellerMember.findMany({ where: { storeId: req.storeId }, include: { user: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } });
-    res.json({ staff: rows.map((r) => ({ id: r.user.id, name: r.user.name, email: r.user.email, role: r.role, since: r.createdAt })) });
-  });
-  app.post('/api/seller/staff', owner, async (req, res) => {
-    const { email } = z.object({ email: z.email().toLowerCase() }).parse(req.body);
-    const u = await prisma.user.findUnique({ where: { email } });
-    if (!u) throw new DomainError('Ask your colleague to create an IBazzzar account first, then add them here', 404);
-    if (await prisma.sellerMember.findUnique({ where: { storeId_userId: { storeId: req.storeId, userId: u.id } } })) throw new DomainError('This person is already on your team', 409);
-    await transaction(prisma, async (tx) => {
-      await tx.sellerMember.create({ data: { storeId: req.storeId, userId: u.id, role: 'STAFF', addedBy: req.user.id } });
-      await audit(tx, { actorId: req.user.id, action: 'seller.staff-added', entityType: 'store', entityId: req.storeId, metadata: { userId: u.id } });
-      await notify(tx, u.id, { title: `You joined ${req.store.name}`, body: 'You can now manage products, orders and quotations.', link: '/seller' });
+    const [rows, pending] = await Promise.all([
+      prisma.sellerMember.findMany({ where: { storeId: req.storeId }, include: { user: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } }),
+      invitations.pendingForTeam(prisma, { storeId: req.storeId }),
+    ]);
+    res.json({
+      staff: rows.map((r) => ({ id: r.user.id, name: r.user.name, email: r.user.email, role: r.role, since: r.createdAt })),
+      invitations: pending.map(invitations.invitationView),
     });
-    res.status(201).json({ member: { id: u.id, name: u.name, email: u.email, role: 'STAFF' } });
+  });
+  // Staff join by accepting an invitation (services/invitations.js); the reply doesn't reveal whether the address has an
+  // account. Only approved stores reach this route.
+  app.post('/api/seller/staff', owner, limits.write, async (req, res) => {
+    const { email } = z.object({ email: z.email().toLowerCase() }).parse(req.body);
+    const invitation = await transaction(prisma, (tx) => invitations.invite(tx, { storeId: req.storeId, email, role: 'STAFF', inviter: req.user }));
+    res.status(201).json({ invitation: invitations.invitationView(invitation) });
+  });
+  app.delete('/api/seller/invitations/:id', owner, async (req, res) => {
+    await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actorId: req.user.id }));
+    res.json({ ok: true });
+  });
+  /** A staff member leaves the store they're working in. The owner can't leave their own store. */
+  app.post('/api/seller/leave', requireSeller({ approved: false }), async (req, res) => {
+    if (req.sellerRole === 'OWNER') throw new DomainError('The owner can’t leave the store', 409);
+    await transaction(prisma, async (tx) => {
+      await tx.sellerMember.delete({ where: { storeId_userId: { storeId: req.storeId, userId: req.user.id } } });
+      await tx.session.updateMany({ where: { userId: req.user.id, activeStoreId: req.storeId }, data: { activeStoreId: null } });
+      await audit(tx, { actorId: req.user.id, action: 'seller.staff-left', entityType: 'store', entityId: req.storeId });
+    });
+    res.json({ ok: true });
   });
   app.delete('/api/seller/staff/:userId', owner, async (req, res) => {
     const userId = uuid.parse(req.params.userId);

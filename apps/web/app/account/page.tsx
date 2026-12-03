@@ -9,6 +9,7 @@ import { api, post } from '@/lib/api';
 import type { Order, User } from '@/lib/types';
 import { cn, formatDate } from '@/lib/format';
 import { OrderRow } from '@/components/order-bits';
+import { MyInvitations } from '@/components/team-invitations';
 import { Alert, Button, Empty, Skeleton, StatusBadge } from '@/components/ui';
 
 type Summary = { user: User; orderCount: number; activeOrders: number; wishlist: number; openTickets: number; unread: number };
@@ -62,6 +63,8 @@ function Overview() {
       {!u.emailVerifiedAt && (
         <Alert tone="warning" title="Please confirm your email"><span className="flex flex-wrap items-center gap-3"><MailWarning size={16} />We sent a link to {u.email}. <Button size="sm" variant="outline" loading={resend.isPending} onClick={() => resend.mutate()}>Resend link</Button></span></Alert>
       )}
+
+      <MyInvitations />
 
       <div className="grid gap-3 md:gap-4 grid-cols-2 xl:grid-cols-4">
         {stats.map((s) => (

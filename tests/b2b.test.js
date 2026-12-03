@@ -31,6 +31,8 @@ describe('Business team', () => {
   it('only the owner manages the team, and nobody can add themselves', async () => {
     expect((await owner.agent.post('/api/business/members').send({ email: buyer.email, role: 'BUYER' })).status).toBe(201);
     expect((await owner.agent.post('/api/business/members').send({ email: approver.email, role: 'APPROVER' })).status).toBe(201);
+    expect(await ctx.acceptInvitations(buyer)).toBe(1);
+    expect(await ctx.acceptInvitations(approver)).toBe(1);
     expect((await buyer.agent.post('/api/business/members').send({ email: seller.email, role: 'APPROVER' })).status).toBe(403);
     expect((await owner.agent.patch('/api/business/settings').send({ approvalThresholdPaise: 0 })).status).toBe(200);
   });

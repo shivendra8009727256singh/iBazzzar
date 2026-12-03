@@ -1,19 +1,36 @@
 'use client';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Landmark, ShieldCheck, UserPlus } from 'lucide-react';
+import { Landmark, LogOut, ShieldCheck, UserPlus } from 'lucide-react';
 import { api, patch, put, post, del } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { PostalFields, type Postal } from '@/components/business-fields';
+import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, PageHeader, Spinner, Textarea, useFormErrors } from '@/components/ui';
 
 type Store = { name: string; description: string; legalName: string; gstin: string | null; contactPhone: string; pickupAddress: Postal; codEnabled: boolean; handlingDays: number; role: string; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; bankName: string | null; verified: boolean } | null };
 
+/** Staff can leave the store they were invited to. */
+function LeaveStore() {
+  const router = useRouter();
+  const qc = useQueryClient();
+  return (
+    <section className="card card-pad flex flex-wrap items-center justify-between gap-3">
+      <div><h2 className="text-lg">Leave this store</h2><p className="text-sm text-muted">You’ll lose access to its products, orders and quotations. The owner can invite you again.</p></div>
+      <ConfirmButton variant="outline" danger title="Leave this store?" confirmLabel="Leave"
+        onConfirm={async () => { await post('/seller/leave'); toast.success('You left the store'); await qc.invalidateQueries(); router.push('/account'); }}>
+        <LogOut size={15} />Leave
+      </ConfirmButton>
+    </section>
+  );
+}
+
 export default function SellerSettingsPage() {
   const { data, refetch } = useQuery({ queryKey: ['seller-overview'], queryFn: () => api<{ store: Store }>('/seller/overview') });
   const owner = data?.store.role === 'OWNER';
-  const { data: staff, refetch: refetchStaff } = useQuery({ queryKey: ['seller-staff'], queryFn: () => api<{ staff: { id: string; name: string; email: string; role: string; since: string }[] }>('/seller/staff'), enabled: owner });
+  const { data: staff, refetch: refetchStaff } = useQuery({ queryKey: ['seller-staff'], queryFn: () => api<{ staff: { id: string; name: string; email: string; role: string; since: string }[]; invitations: PendingInvite[] }>('/seller/staff'), enabled: owner });
   const [form, setForm] = useState<Partial<Store> | null>(null);
   const [bank, setBank] = useState({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '' });
   const [email, setEmail] = useState('');
@@ -22,7 +39,7 @@ export default function SellerSettingsPage() {
   const bankErr = useFormErrors();
   if (!data) return <Spinner />;
   const s = { ...data.store, ...form };
-  if (!owner) return <><PageHeader title="Store settings" /><Alert tone="info">Only the store owner can change settings.</Alert></>;
+  if (!owner) return <><PageHeader title="Store settings" /><div className="grid gap-5 max-w-2xl"><Alert tone="info">Only the store owner can change settings.</Alert><LeaveStore /></div></>;
   const saveStore = async () => {
     setBusy('store'); storeErr.clear();
     try { await patch('/seller/store', { description: s.description, contactPhone: s.contactPhone, codEnabled: s.codEnabled, handlingDays: Number(s.handlingDays), pickupAddress: s.pickupAddress }); toast.success('Store updated'); setForm(null); refetch(); } catch (e) { storeErr.set(e); } finally { setBusy(null); }
@@ -67,9 +84,10 @@ export default function SellerSettingsPage() {
 
         <section className="card card-pad grid gap-4">
           <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Staff</h2>
-          <p className="text-sm text-muted">Staff manage products, orders, returns and quotations. Settings, bank details and payments stay with you.</p>
+          <p className="text-sm text-muted">Staff manage products, orders, returns and quotations. Settings, bank details and payments stay with you. Colleagues get an email invitation and join once they accept it.</p>
           <ul className="grid gap-2">{staff?.staff.map((m) => <li key={m.id} className="flex items-center gap-3 text-sm"><span className="flex-1"><strong>{m.name}</strong> · {m.email}<span className="block text-xs text-muted">{m.role.toLowerCase()} since {formatDate(m.since)}</span></span>{m.role === 'STAFF' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} confirmLabel="Remove" onConfirm={async () => { await del(`/seller/staff/${m.id}`); refetchStaff(); }}>Remove</ConfirmButton>}</li>)}</ul>
-          <div className="flex gap-2 items-end"><Field label="Colleague’s email" hint="They need an IBazzzar account first"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field><Button loading={busy === 'staff'} onClick={async () => { setBusy('staff'); try { await post('/seller/staff', { email }); toast.success('Added to your team'); setEmail(''); refetchStaff(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); } }}>Add</Button></div>
+          <div className="flex gap-2 items-end"><Field label="Colleague’s email" hint="They can create an IBazzzar account with this email if they don’t have one"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field><Button loading={busy === 'staff'} onClick={async () => { setBusy('staff'); try { await post('/seller/staff', { email }); toast.success(`Invitation sent to ${email}`); setEmail(''); refetchStaff(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); } }} disabled={!email.includes('@')}>Send invitation</Button></div>
+          <PendingInvites invites={staff?.invitations} revokePath={(id) => `/seller/invitations/${id}`} onChange={refetchStaff} />
         </section>
       </div>
     </>

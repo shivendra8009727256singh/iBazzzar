@@ -4,9 +4,10 @@ import { DomainError } from '../../../../packages/shared/src/index.js';
 import { rfqSchema, messageSchema, poCheckoutSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit, notify } from '../lib/audit.js';
+import { audit } from '../lib/audit.js';
 import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
+import * as invitations from '../services/invitations.js';
 import { creditSummary } from '../services/b2b-finance.js';
 import { processDocument, MAX_DOCUMENT_BYTES } from '../services/media.js';
 import { customerOrder, orderDetailInclude } from './orders.js';
@@ -27,7 +28,7 @@ export const poView = (p) => ({
   order: p.order ? { id: p.order.id, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus, mine: undefined } : null,
 });
 
-export function registerBusiness(app, { prisma, storage, config, payments }) {
+export function registerBusiness(app, { prisma, storage, config, payments, limits }) {
   const member = (req) => b2b.requireMembership(prisma, req.user.id, req.organizationId);
   const storesOf = async (ids) => new Map((await prisma.sellerStore.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, slug: true } })).map((s) => [s.id, s]));
 
@@ -203,20 +204,30 @@ export function registerBusiness(app, { prisma, storage, config, payments }) {
   });
 
   // ───────────── Team and settings ─────────────
-  // Only verified businesses can add people, so a brand-new unchecked account can't attach strangers to itself.
-  app.post('/api/business/members', requireBusiness('team.manage', { approved: true }), async (req, res) => {
+  // People join by accepting an invitation (services/invitations.js). Only verified businesses can invite, so a brand-new
+  // unchecked account can't use the form to email strangers. The reply is the same whether or not the address has an
+  // account.
+  app.post('/api/business/members', requireBusiness('team.manage', { approved: true }), limits.write, async (req, res) => {
     const body = z.object({ email: z.email().toLowerCase(), role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);
-    const added = await transaction(prisma, async (tx) => {
-      const u = await tx.user.findUnique({ where: { email: body.email } });
-      // Invitations only attach existing accounts, so no identities are created on someone's behalf.
-      if (!u) throw new DomainError('Ask your colleague to create an IBazzzar account first, then add them here', 404);
-      if (await tx.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId: u.id } } })) throw new DomainError('This person is already on your team', 409);
-      await tx.organizationMember.create({ data: { organizationId: req.organizationId, userId: u.id, role: body.role, addedBy: req.user.id } });
-      await audit(tx, { actorId: req.user.id, action: 'organization.member-added', entityType: 'organization', entityId: req.organizationId, metadata: { userId: u.id, role: body.role } });
-      await notify(tx, u.id, { title: 'You joined a business account', body: `You were added as ${body.role.toLowerCase()}.`, link: '/business' });
-      return u;
+    const invitation = await transaction(prisma, (tx) => invitations.invite(tx, { organizationId: req.organizationId, email: body.email, role: body.role, inviter: req.user }));
+    res.status(201).json({ invitation: invitations.invitationView(invitation) });
+  });
+  app.get('/api/business/invitations', requireBusiness('team.manage'), async (req, res) => {
+    res.json({ invitations: (await invitations.pendingForTeam(prisma, { organizationId: req.organizationId })).map(invitations.invitationView) });
+  });
+  app.delete('/api/business/invitations/:id', requireBusiness('team.manage'), async (req, res) => {
+    await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actorId: req.user.id }));
+    res.json({ ok: true });
+  });
+  /** A buyer or approver leaves the business account they're working in. The owner can't leave their own company. */
+  app.post('/api/business/leave', requireBusiness(), async (req, res) => {
+    if (req.orgRole === 'OWNER') throw new DomainError('The owner can’t leave the business account', 409);
+    await transaction(prisma, async (tx) => {
+      await tx.organizationMember.delete({ where: { organizationId_userId: { organizationId: req.organizationId, userId: req.user.id } } });
+      await tx.session.updateMany({ where: { userId: req.user.id, activeOrganizationId: req.organizationId }, data: { activeOrganizationId: null } });
+      await audit(tx, { actorId: req.user.id, action: 'organization.member-left', entityType: 'organization', entityId: req.organizationId });
     });
-    res.status(201).json({ member: { id: added.id, name: added.name, email: added.email, role: body.role } });
+    res.json({ ok: true });
   });
   app.patch('/api/business/members/:userId', requireBusiness('team.manage'), async (req, res) => {
     const { role } = z.object({ role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);

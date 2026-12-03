@@ -44,6 +44,7 @@ beforeAll(async () => {
   listing = await ctx.listing('notebook-work-set');
   await ctx.prisma.inventoryBalance.updateMany({ where: { listingId: listing.id }, data: { onHand: 5000 } });
   expect((await owner.agent.post('/api/business/members').send({ email: buyer.email, role: 'BUYER' })).status).toBe(201);
+  expect(await ctx.acceptInvitations(buyer)).toBe(1);
   // Everything up to ₹1 lakh is approved automatically, so tests can focus on money.
   expect((await owner.agent.patch('/api/business/settings').send({ approvalThresholdPaise: 10_000_000 })).status).toBe(200);
   orgId = (await ctx.prisma.organizationMember.findFirst({ where: { userId: owner.user.id } })).organizationId;

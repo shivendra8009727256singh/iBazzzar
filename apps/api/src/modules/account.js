@@ -1,4 +1,4 @@
-// Customer account: download my data, delete my account, and my reviews.
+// Customer account: team invitations, download my data, delete my account, and my reviews.
 // Under India's DPDP Act 2023 a person can ask for their data and for it to be erased. Order and invoice records are
 // kept because GST law requires them (8 years), but they're detached from the person's identity.
 import { z } from 'zod';
@@ -7,6 +7,8 @@ import { requireAuth, SESSION_COOKIE, LEGACY_COOKIE_PATHS, cookieOptions } from 
 import { transaction, toPaise } from '../lib/db.js';
 import { audit } from '../lib/audit.js';
 import { verifyPassword } from '../lib/security.js';
+import { uuid } from '../../../../packages/validation/src/index.js';
+import * as invitations from '../services/invitations.js';
 
 const m = toPaise;
 const OPEN_ORDER = ['AWAITING_PAYMENT', 'CONFIRMED', 'PARTIALLY_SHIPPED', 'SHIPPED'];
@@ -31,6 +33,19 @@ export async function deletionBlockers(db, userId) {
 }
 
 export function registerAccount(app, { prisma, config }) {
+  // ───────────── Team invitations addressed to me ─────────────
+  app.get('/api/account/invitations', requireAuth, async (req, res) => {
+    res.json({ invitations: await invitations.pendingForUser(prisma, req.user), emailConfirmed: Boolean(req.user.emailVerifiedAt) });
+  });
+  app.post('/api/account/invitations/:id/accept', requireAuth, async (req, res) => {
+    const inv = await transaction(prisma, (tx) => invitations.accept(tx, { id: uuid.parse(req.params.id), user: req.user }));
+    res.json({ ok: true, kind: inv.organizationId ? 'business' : 'store', organizationId: inv.organizationId, storeId: inv.storeId });
+  });
+  app.post('/api/account/invitations/:id/decline', requireAuth, async (req, res) => {
+    await transaction(prisma, (tx) => invitations.decline(tx, { id: uuid.parse(req.params.id), user: req.user }));
+    res.json({ ok: true });
+  });
+
   /** Everything IBazzzar holds about the signed-in person, as a JSON file. */
   app.get('/api/account/export', requireAuth, async (req, res) => {
     const id = req.user.id;
