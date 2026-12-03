@@ -203,7 +203,8 @@ export function registerBusiness(app, { prisma, storage, config, payments }) {
   });
 
   // ───────────── Team and settings ─────────────
-  app.post('/api/business/members', requireBusiness('team.manage'), async (req, res) => {
+  // Only verified businesses can add people, so a brand-new unchecked account can't attach strangers to itself.
+  app.post('/api/business/members', requireBusiness('team.manage', { approved: true }), async (req, res) => {
     const body = z.object({ email: z.email().toLowerCase(), role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);
     const added = await transaction(prisma, async (tx) => {
       const u = await tx.user.findUnique({ where: { email: body.email } });

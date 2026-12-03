@@ -195,7 +195,9 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       await audit(prisma, { actorId: user.id, action: 'admin.wrong-portal', entityType: 'user', entityId: user.id, ip: req.ip });
       throw new DomainError('This account signs in from the Admin sign-in page.', 403);
     }
-    await startSession(req, res, user.id);
+    // Staff (operations, finance, support) can see customers' details and move money, so their sessions are as short as
+    // the Admin's.
+    await startSession(req, res, user.id, user.roles.length ? { hours: ADMIN_SESSION_HOURS } : {});
     await audit(prisma, { actorId: user.id, action: 'user.signed-in', entityType: 'user', entityId: user.id, ip: req.ip });
     res.json({ user: await me(user.id) });
   });
