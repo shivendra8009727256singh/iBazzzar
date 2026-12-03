@@ -54,6 +54,9 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
     // Two-step codes have their own budget, so typing a few wrong codes doesn't also block signing in; each attempt
     // and each account have stricter limits of their own (modules/auth.js).
     twoStep: limiter({ windowMs: 15 * 60_000, limit: 40, store: store('two-step') }),
+    // New accounts per address per hour. The sign-up form has to say when an email is already registered, so this keeps
+    // anyone from using it to check addresses in bulk (an office signing up its whole team still fits).
+    register: limiter({ windowMs: 60 * 60_000, limit: config.registrationsPerHour ?? 20, store: store('register') }),
     adminLogin: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('admin-login') }),
     reset: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('reset') }),
     checkout: limiter({ windowMs: 60_000, limit: 20, store: store('checkout') }),

@@ -194,7 +194,7 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     return true;
   }
 
-  app.post('/api/auth/register', limits.auth, async (req, res) => {
+  app.post('/api/auth/register', limits.register, async (req, res) => {
     const input = accountRegisterSchema.parse(req.body);
     const passwordHash = await hashPassword(input.password);
     const user = await transaction(prisma, async (tx) => {

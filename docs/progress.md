@@ -230,3 +230,14 @@ simultaneous orders (per customer and overall limit), saved order equals the cou
 - For hosts that sleep idle apps (cPanel): a cron calls `POST /api/internal/jobs/run` with `x-internal-key`, or runs `npm run jobs:run`. Both also send pending emails.
 - Fixed: on a PostgreSQL server not set to UTC (the local test database; possibly a cPanel host in India), dates written by the app were stored 5½ h off and disagreed with the database clock. Connections now always use UTC. Aiven was already UTC, so existing data is unaffected.
 - Migration `202611300001_job_runs` (additive) applied to Aiven. Tests: `tests/jobs.test.js` (9); 187 API tests passing.
+
+## Security review and fixes — 2026-12-03
+- Review of every role and route: no cross-account access found (customer↔customer, business↔business, seller↔seller and across kinds), now guarded by `tests/cross-tenant.test.js` and `tests/role-matrix.test.js`. Staff sessions last 12 hours; baseline Content-Security-Policy on the website.
+- **Team invitations** (`202612030001_team_invitations`): people join a business team or a store's staff only by accepting; the invite form no longer reveals who has an account; members can leave.
+- **nodemailer 10.6.3** (security advisories in ≤10.1.3), tested against a local SMTP server; cross-spawn patched.
+- **Two-step sign-in** (`202612030002_two_step_sign_in`): authenticator-app codes, required for the Admin and staff (their tools stay off until set up), optional for everyone; recovery codes; limits on guessing and reuse; Admin reset for a lost phone; `npm run admin:create -- --reset-two-step`.
+- **Client IP**: the website must sit behind a reverse proxy (Next.js passes a visitor's own X-Forwarded-For through); rules, a post-launch check and `infra/nginx.conf.example` in the deployment guide.
+- **RFQ documents are private**: no public link; downloaded only by the buying team and the sellers asked to quote.
+- **Sign-ups** have their own limit (`REGISTRATIONS_PER_HOUR`, default 20 per address), so the "already registered" answer can't be used to check addresses in bulk.
+- Remaining audit note: `effect` inside the Prisma CLI (migrations only; the offered fix downgrades Prisma).
+- Tests: 224 API, 16 browser.

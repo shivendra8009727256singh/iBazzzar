@@ -17,6 +17,8 @@ const schema = z.object({
   INTERNAL_API_KEY: z.string().min(24, 'INTERNAL_API_KEY must be at least 24 characters').optional(),
   REDIS_URL: z.string().optional(),
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+  // New accounts allowed per visitor address per hour (raise it for a sign-up event on one network).
+  REGISTRATIONS_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(20),
   APP_ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'APP_ENCRYPTION_KEY must be 64 hex characters (32 bytes)').optional(),
   DEMO_PAYMENTS: z.enum(['true', 'false']).default('false'),
   RAZORPAY_KEY_ID: z.string().optional(),
@@ -93,6 +95,7 @@ export function loadConfig(env = process.env) {
     internalKey: e.INTERNAL_API_KEY ?? null,
     redisUrl: e.REDIS_URL,
     trustProxy: e.TRUST_PROXY,
+    registrationsPerHour: e.REGISTRATIONS_PER_HOUR,
     // A fixed development key keeps local data readable across restarts; production must supply its own.
     encryptionKey: e.APP_ENCRYPTION_KEY ?? '0'.repeat(63) + '1',
     demoPayments: e.DEMO_PAYMENTS === 'true',

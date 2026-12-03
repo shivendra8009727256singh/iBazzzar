@@ -23,7 +23,7 @@ export const address = { name: 'Asha Rao', phone: '9876543210', line1: '12 Comme
 export const otherStateAddress = { ...address, city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' };
 export const postal = { line1: '12 Commerce Street', city: 'Pune', state: 'Maharashtra', pincode: '411001' };
 
-export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0 } = {}) {
+export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0, registrationsPerHour = 10_000 } = {}) {
   const base = inject('databaseBaseUrl');
   const name = `t_${randomUUID().replace(/-/g, '')}`;
   const admin = new pg.Client({ connectionString: `${base}/postgres` });
@@ -38,7 +38,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
   const mails = [];
   const files = new Map();
   const config = {
-    origin: ORIGIN, production: false, demoPayments: payments === 'demo', encryptionKey: 'a'.repeat(64), trustProxy,
+    origin: ORIGIN, production: false, demoPayments: payments === 'demo', encryptionKey: 'a'.repeat(64), trustProxy, registrationsPerHour,
   };
   const app = createApp({
     prisma, config,

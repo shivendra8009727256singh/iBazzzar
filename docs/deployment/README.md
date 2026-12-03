@@ -45,6 +45,10 @@ Copy `.env.example` to `.env` and fill every value. Production refuses to start 
 `DEMO_PAYMENTS=true`, a missing `APP_ENCRYPTION_KEY`, `MAIL_PROVIDER=console`, a non-https `WEB_ORIGIN`, or any Razorpay key
 that is not `rzp_test_…` (live keys stay blocked until live payments are approved — remove that check deliberately then).
 
+`REGISTRATIONS_PER_HOUR` (default 20) caps new accounts per visitor address per hour. The sign-up form must say when an
+email is already registered, so this cap is what stops it being used to check addresses in bulk; raise it only for a
+sign-up event where many people share one network.
+
 Site address: `WEB_ORIGIN` is the address people use (https in production). Sign-ins and forms are accepted only from that
 address, plus any listed in `ALLOWED_ORIGINS` (comma-separated), e.g. `https://www.ibazzzar.com,https://ibazzzar.vercel.app`.
 During development `localhost` and `127.0.0.1` on the same port both work.
