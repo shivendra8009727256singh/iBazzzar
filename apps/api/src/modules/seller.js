@@ -10,7 +10,7 @@ import { transaction, toPaise } from '../lib/db.js';
 import { audit } from '../lib/audit.js';
 import { encrypt } from '../lib/security.js';
 import { pageParams, ilike } from '../lib/http.js';
-import { processImage, MAX_IMAGE_BYTES } from '../services/media.js';
+import { processImage, sendPrivateFile, MAX_IMAGE_BYTES } from '../services/media.js';
 import { loadListingsWhere } from '../services/catalog.js';
 import * as products from '../services/products.js';
 import * as orders from '../services/orders.js';
@@ -289,16 +289,23 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
         quotation: { include: { revisions: { orderBy: { revision: 'desc' }, include: { items: true } } } },
       },
     });
-    const assets = new Map((await prisma.mediaAsset.findMany({ where: { id: { in: rows.flatMap((r) => r.rfq.attachments.map((a) => a.mediaAssetId)) } } })).map((a) => [a.id, a]));
     res.json({
       requests: rows.map((r) => ({
         rfqId: r.rfqId, number: r.rfq.number, title: r.rfq.title, status: r.rfq.status, notes: r.rfq.notes, deliveryPincode: r.rfq.deliveryPincode, neededBy: r.rfq.neededBy, createdAt: r.createdAt,
         buyer: r.rfq.organization.tradeName || r.rfq.organization.legalName, buyerGstin: r.rfq.organization.gstin,
-        items: r.rfq.items, attachments: r.rfq.attachments.map((a) => ({ name: a.name, url: assets.get(a.mediaAssetId)?.url })),
+        items: r.rfq.items, attachments: r.rfq.attachments.map((a) => ({ name: a.name, url: `/api/seller/rfqs/${r.rfqId}/attachments/${a.mediaAssetId}` })),
         quotation: r.quotation ? { id: r.quotation.id, status: r.quotation.status, revisions: r.quotation.revisions.map((v) => ({ revision: v.revision, totalPaise: m(v.totalPaise), validUntil: v.validUntil, paymentTerms: v.paymentTerms, deliveryDays: v.deliveryDays, terms: v.terms, createdAt: v.createdAt, items: v.items.map((i) => ({ rfqItemId: i.rfqItemId, listingId: i.listingId, quantity: i.quantity, unitPaise: m(i.unitPaise) })) })) } : null,
         messages: r.rfq.messages.map((msg) => ({ id: msg.id, side: msg.authorSide, body: msg.body, at: msg.createdAt })),
       })),
     });
+  });
+  /** An attachment of a request this store was asked to quote for. Other stores can't open it. */
+  app.get('/api/seller/rfqs/:id/attachments/:assetId', seller, async (req, res) => {
+    const rfqId = uuid.parse(req.params.id);
+    const assetId = uuid.parse(req.params.assetId);
+    const invited = await prisma.quotationRequest.findUnique({ where: { rfqId_storeId: { rfqId, storeId: req.storeId } }, select: { id: true } });
+    if (!invited || !await prisma.rfqAttachment.findFirst({ where: { rfqId, mediaAssetId: assetId } })) throw new DomainError('File not found', 404);
+    await sendPrivateFile(res, storage, await prisma.mediaAsset.findUnique({ where: { id: assetId } }));
   });
   app.post('/api/seller/rfqs/:id/quotes', seller, async (req, res) => {
     const input = quoteSchema.parse(req.body);

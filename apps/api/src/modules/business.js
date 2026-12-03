@@ -9,7 +9,7 @@ import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
 import { creditSummary } from '../services/b2b-finance.js';
-import { processDocument, MAX_DOCUMENT_BYTES } from '../services/media.js';
+import { processDocument, sendPrivateFile, MAX_DOCUMENT_BYTES } from '../services/media.js';
 import { customerOrder, orderDetailInclude } from './orders.js';
 
 const m = toPaise;
@@ -73,9 +73,21 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   app.post('/api/business/attachments', requireBusiness('rfq.create', { approved: true }), express.raw({ type: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], limit: MAX_DOCUMENT_BYTES }), async (req, res) => {
     const name = z.string().trim().min(1).max(120).catch('Attachment').parse(req.get('x-file-name'));
     const file = await processDocument(req.body);
-    const stored = await storage.put(file.data, file.mime);
+    // Business documents are private: no public link; the buying team and the invited sellers download them through
+    // the checked routes below.
+    const stored = await storage.put(file.data, file.mime, { private: true });
     const asset = await prisma.mediaAsset.create({ data: { ownerType: 'RFQ', uploadedBy: req.user.id, storageKey: stored.key, url: stored.url, mime: file.mime, width: file.width, height: file.height, bytes: file.data.length, originalName: name } });
-    res.status(201).json({ attachment: { id: asset.id, name, url: asset.url, mime: asset.mime } });
+    res.status(201).json({ attachment: { id: asset.id, name, mime: asset.mime } });
+  });
+
+  /** An attachment of one of this business's requests, for its team. */
+  app.get('/api/business/rfqs/:id/attachments/:assetId', requireBusiness(), async (req, res) => {
+    const rfqId = uuid.parse(req.params.id);
+    const assetId = uuid.parse(req.params.assetId);
+    const rfq = await prisma.rfq.findUnique({ where: { id: rfqId }, select: { organizationId: true } });
+    if (!rfq || rfq.organizationId !== req.organizationId) throw new DomainError('File not found', 404);
+    if (!await prisma.rfqAttachment.findFirst({ where: { rfqId, mediaAssetId: assetId } })) throw new DomainError('File not found', 404);
+    await sendPrivateFile(res, storage, await prisma.mediaAsset.findUnique({ where: { id: assetId } }));
   });
 
   app.get('/api/business/rfqs', requireBusiness(), async (req, res) => {
@@ -103,7 +115,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     const po = await prisma.purchaseOrder.findFirst({ where: { quotationId: { in: rfq.requests.map((r) => r.quotation?.id).filter(Boolean) } } });
     res.json({
       rfq: { id: rfq.id, number: rfq.number, title: rfq.title, status: rfq.status, notes: rfq.notes, deliveryPincode: rfq.deliveryPincode, neededBy: rfq.neededBy, createdAt: rfq.createdAt, requestedBy: rfq.user.name, items: rfq.items },
-      attachments: attachments.map((a) => ({ id: a.id, name: a.originalName, url: a.url, mime: a.mime })),
+      attachments: attachments.map((a) => ({ id: a.id, name: a.originalName, url: `/api/business/rfqs/${rfq.id}/attachments/${a.id}`, mime: a.mime })),
       quotations: rfq.requests.map((r) => ({
         storeId: r.storeId, seller: stores.get(r.storeId),
         quotationId: r.quotation?.id ?? null, status: r.quotation?.status ?? 'REQUESTED',

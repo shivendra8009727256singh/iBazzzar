@@ -45,7 +45,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
     mailer: { configured: true, provider: 'test', send: async (m) => { mails.push(m); return { delivered: true }; } },
     storage: {
       driver: 'memory',
-      async put(data, contentType) { const key = `${randomUUID()}.${contentType === 'application/pdf' ? 'pdf' : 'webp'}`; files.set(key, data); return { key, url: `/api/media/${key}` }; },
+      async put(data, contentType, { private: isPrivate = false } = {}) { const key = `${randomUUID()}.${contentType === 'application/pdf' ? 'pdf' : 'webp'}`; files.set(key, data); return { key, url: isPrivate ? 'private' : `/api/media/${key}` }; },
       async get(key) { return files.get(key) ?? null; },
       async remove(key) { files.delete(key); },
     },

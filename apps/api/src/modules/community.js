@@ -9,6 +9,7 @@ import { sha256, randomToken } from '../lib/security.js';
 import { nextNumber } from '../lib/sequence.js';
 import { getSetting } from '../services/settings.js';
 import { pageParams } from '../lib/http.js';
+import { PRIVATE_MEDIA } from '../services/media.js';
 
 export const ticketView = (t) => ({
   id: t.id, number: t.number, subject: t.subject, orderId: t.orderId, status: t.status, createdAt: t.createdAt, updatedAt: t.updatedAt,
@@ -140,6 +141,9 @@ export function registerCommunity(app, { prisma, storage, limits, mailer }) {
 
   app.get('/api/media/:file', async (req, res) => {
     const key = String(req.params.file);
+    // Business documents are private: they are downloaded only through routes that check who is asking.
+    const asset = await prisma.mediaAsset.findUnique({ where: { storageKey: key }, select: { ownerType: true } });
+    if (asset && PRIVATE_MEDIA.includes(asset.ownerType)) throw new DomainError('File not found', 404);
     const data = await storage.get(key);
     if (!data) throw new DomainError('File not found', 404);
     res.set({

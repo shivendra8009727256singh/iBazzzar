@@ -44,3 +44,25 @@ export async function processDocument(buffer) {
   }
   return processImage(buffer, { minSize: 200, maxSize: 2400 });
 }
+
+/** Kinds of upload that are private (business documents, verification papers): never served by the public media route. */
+export const PRIVATE_MEDIA = ['RFQ', 'VERIFICATION'];
+
+/**
+ * Streams a private file to someone a route has already checked may see it. Not cached anywhere, always downloaded
+ * (never rendered in the site's own origin), with the original file name.
+ */
+export async function sendPrivateFile(res, storage, asset) {
+  const data = await storage.get(asset.storageKey);
+  if (!data) throw new DomainError('File not found', 404);
+  const ext = asset.mime === 'application/pdf' ? 'pdf' : asset.mime === 'image/webp' ? 'webp' : 'bin';
+  const base = (asset.originalName || 'document').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').slice(0, 80) || 'document';
+  const name = `${base}.${ext}`;
+  res.set({
+    'Content-Type': asset.mime,
+    'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    'Cache-Control': 'private, no-store',
+    'Content-Security-Policy': "default-src 'none'",
+    'X-Content-Type-Options': 'nosniff',
+  }).send(data);
+}
