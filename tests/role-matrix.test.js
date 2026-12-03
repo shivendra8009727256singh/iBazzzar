@@ -97,6 +97,8 @@ beforeAll(async () => {
     if (a.kind === 'staff' && a.user) await ctx.prisma.user.update({ where: { id: a.user.id }, data: { roles: { create: { role: a.role } } } });
   }
   for (const a of Object.values(actors)) if (!a.agent) a.agent = await signIn(a.user.email);
+  // Staff tools need two-step sign-in (the Admin's is set up by ctx.admin()).
+  for (const a of Object.values(actors)) if (a.kind === 'staff' && a.role !== 'ADMIN') await ctx.enableTwoStep(a.agent);
 }, 120_000);
 afterAll(async () => { await ctx?.close(); });
 

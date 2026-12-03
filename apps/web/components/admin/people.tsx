@@ -76,7 +76,7 @@ export function Overview({ can }: { can: Can }) {
 // ───────────── Customers ─────────────
 type UserRow = { id: string; name: string; email: string; phone: string | null; status: string; createdAt: string; emailVerifiedAt: string | null; roles: string[]; locked: boolean; orders: number; stores: number; organizations: number; guest: boolean; marketingOptIn: boolean };
 type Customer360 = {
-  user: UserRow & { isAdmin: boolean };
+  user: UserRow & { isAdmin: boolean; twoStep: boolean };
   stats: { orders: number; byStatus: Record<string, number>; spentPaise: number; paidOrders: number; averageOrderPaise: number; lastOrderAt: string | null; returns: number; refundsPaise: number; activeSessions: number; wishlist: number; cartItems: number };
   addresses: { id: string; name: string; line1: string; line2: string | null; city: string; state: string; pincode: string; phone: string; label: string; isDefault: boolean }[];
   organizations: { id: string; name: string; status: string; role: string }[];
@@ -142,6 +142,7 @@ function CustomerDrawer({ id, can, onClose }: { id: string; can: Can; onClose: (
         <ConfirmButton danger={u.status === 'ACTIVE'} title={u.status === 'ACTIVE' ? 'Suspend this account?' : 'Restore this account?'} body={u.status === 'ACTIVE' ? 'They are signed out everywhere and cannot sign in.' : undefined} reason={{ label: 'Reason (kept in the audit log)' }} confirmLabel={u.status === 'ACTIVE' ? 'Suspend' : 'Restore'} onConfirm={async (reason) => { await patch(`/admin/users/${id}/status`, { status: u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE', reason }); refetch(); }}>{u.status === 'ACTIVE' ? 'Suspend' : 'Restore'}</ConfirmButton>
         <ConfirmButton title="Sign out on every device?" body="Useful if the account may be compromised." confirmLabel="Sign out everywhere" onConfirm={async () => { const r = await post<{ sessions: number }>(`/admin/users/${id}/sign-out`); toast.success(`${r.sessions} sessions ended`); refetch(); }}>Sign out everywhere</ConfirmButton>
         {u.locked && <Button size="sm" variant="outline" onClick={() => run(() => post(`/admin/users/${id}/unlock`), 'Sign-in unlocked')}>Unlock sign-in</Button>}
+        {can('staff.manage') && u.twoStep && <ConfirmButton danger title="Reset two-step sign-in?" body="Only for a lost phone, after you have confirmed it is really them (for example by a video call). They are signed out everywhere and set it up again at the next sign-in." reason={{ label: 'How did you confirm it is really them?', min: 5 }} confirmLabel="Reset" onConfirm={async (reason) => { await post(`/admin/users/${id}/two-step-reset`, { reason }); toast.success('Two-step sign-in reset'); refetch(); }}>Reset two-step</ConfirmButton>}
         <Button size="sm" variant="outline" onClick={() => setEdit({ name: u.name, phone: u.phone ?? '' })}>Edit details</Button>
         <Button size="sm" variant="ghost" onClick={() => run(() => patch(`/admin/users/${id}`, { emailVerified: !u.emailVerifiedAt }), u.emailVerifiedAt ? 'Marked unconfirmed' : 'Email marked confirmed')}>{u.emailVerifiedAt ? 'Mark email unconfirmed' : 'Mark email confirmed'}</Button>
       </>}>
@@ -160,7 +161,7 @@ function CustomerDrawer({ id, can, onClose }: { id: string; can: Can; onClose: (
         <MiniStats items={[
           ['Lifetime spend', formatMoney(data.stats.spentPaise), `${data.stats.paidOrders} paid orders`], ['Average order', formatMoney(data.stats.averageOrderPaise)],
           ['Orders', data.stats.orders, data.stats.lastOrderAt ? `last ${formatDate(data.stats.lastOrderAt)}` : 'none paid yet'], ['Returns · refunds', `${data.stats.returns} · ${formatMoney(data.stats.refundsPaise)}`],
-          ['Signed-in devices', data.stats.activeSessions], ['Wishlist', data.stats.wishlist], ['In cart', data.stats.cartItems], ['Marketing', u.marketingOptIn ? 'Opted in' : 'Not opted in'],
+          ['Signed-in devices', data.stats.activeSessions], ['Two-step sign-in', u.twoStep ? 'On' : u.roles.length ? 'Off — staff tools blocked' : 'Off'], ['Wishlist', data.stats.wishlist], ['In cart', data.stats.cartItems], ['Marketing', u.marketingOptIn ? 'Opted in' : 'Not opted in'],
         ]} />
         {can('staff.manage') && !u.isAdmin && (
           <Panel title="Staff roles" actions={<Link href="/admin/staff" className="text-xs text-forest font-semibold">What each role can do →</Link>}>

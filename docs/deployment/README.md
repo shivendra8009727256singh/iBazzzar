@@ -74,6 +74,9 @@ script (it protects seller bank account numbers).
 6. Admin: set `ADMIN_EMAIL` / `ADMIN_PASSWORD` (16+ random characters) in the server's secret store and run
    `npm run admin:create` once (re-run it to rotate the password). Sign in at `/admin/login` (12-hour sessions). Only one
    account ever holds the role; the script removes it from any other account.
+   On first sign-in the console asks the Admin to set up **two-step sign-in** (authenticator app); every staff
+   account must do the same before its tools work. Lost phone: the Admin resets a staff member from People → Reset
+   two-step; the Admin's own account is reset with `npm run admin:create -- --reset-two-step` on the server.
 
 Rollback: redeploy the previous image. Migrations are additive; if one must be undone, restore the backup taken in step 2.
 

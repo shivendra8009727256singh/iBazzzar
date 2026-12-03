@@ -1,10 +1,15 @@
 // Browser journeys against the production build, a real API and a disposable PostgreSQL database.
 import { test, expect } from '@playwright/test';
+import pg from 'pg';
+import { resetTwoStep, setUpTwoStepInBrowser, totp } from './two-step-helpers.js';
 
 const unique = () => Math.random().toString(36).slice(2, 8);
 const phone = () => `9${String(Math.floor(100000000 + Math.random() * 899999999))}`;
 
 test.describe.configure({ mode: 'serial' });
+
+// The Admin's authenticator secret: set up in the first Admin test, used to sign in with a code in the next.
+let adminSecret = null;
 
 test('homepage shows the official logo, hero and real catalogue data', async ({ page }) => {
   const errors = [];
@@ -114,6 +119,10 @@ test('a new shopper registers, pays online and gets a confirmed order', async ({
 test('the Admin signs in only on its own page; a stale legacy cookie does not break sign-in', async ({ page, context }) => {
   const email = process.env.ADMIN_EMAIL;
   const password = process.env.ADMIN_PASSWORD;
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  await resetTwoStep(db, email);
+  await db.end();
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/login/);
   // An older build left a Path=/api cookie in many browsers; it used to shadow the new session.
@@ -131,6 +140,9 @@ test('the Admin signs in only on its own page; a stale legacy cookie does not br
   await page.locator('input[autocomplete="current-password"]').fill(password);
   await page.getByRole('button', { name: /Sign in to the console/ }).click();
   await expect(page).toHaveURL(/\/admin$/);
+  // First sign-in: staff tools stay locked until two-step sign-in is set up.
+  expect((await page.request.get('/api/admin/dashboard')).status()).toBe(403);
+  adminSecret = await setUpTwoStepInBrowser(page);
   await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   for (const path of ['/api/auth/me', '/api/notifications', '/api/admin/me']) {
     expect((await page.request.get(path)).status(), path).toBe(200);
@@ -152,6 +164,13 @@ test('the admin console: URL-synced tables, Order 360, analytics, search and per
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.ADMIN_EMAIL);
   await page.locator('input[autocomplete="current-password"]').fill(process.env.ADMIN_PASSWORD);
   await page.getByRole('button', { name: /Sign in to the console/ }).click();
+  if (adminSecret) {
+    // Password, then the code from the app (a later code: each code is accepted only once).
+    await page.getByLabel('Code from your app').fill(totp(adminSecret, Date.now() + 30_000));
+    await page.getByRole('button', { name: 'Verify and sign in' }).click();
+  } else {
+    adminSecret = await setUpTwoStepInBrowser(page);
+  }
   await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
 
   // Tables keep their state in the address bar: page size and sort survive a reload.

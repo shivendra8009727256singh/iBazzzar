@@ -8,6 +8,7 @@ import { post } from '@/lib/api';
 import { loginDestination } from '@/lib/login-destination';
 import type { User } from '@/lib/types';
 import { AuthShell } from '@/components/auth-shell';
+import { TwoStepCodeForm } from '@/components/two-step';
 import { Alert, Button, Field, Input, useFormErrors } from '@/components/ui';
 
 function LoginForm() {
@@ -18,18 +19,24 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
   const errors = useFormErrors();
   const portal = params.get('portal');
+
+  const finish = async (user: User) => {
+    qc.setQueryData(['me'], user);
+    await qc.invalidateQueries();
+    router.push(loginDestination(user, portal, params.get('next')));
+    router.refresh();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); errors.clear();
     try {
-      const { user } = await post<{ user: User }>('/auth/login', { email, password });
-      qc.setQueryData(['me'], user);
-      await qc.invalidateQueries();
-      router.push(loginDestination(user, portal, params.get('next')));
-      router.refresh();
+      const res = await post<{ user?: User; mfaRequired?: boolean; challenge?: string }>('/auth/login', { email, password });
+      if (res.mfaRequired && res.challenge) { setChallenge(res.challenge); setBusy(false); return; }
+      if (res.user) await finish(res.user);
     } catch (err) { errors.set(err); setBusy(false); }
   };
 
@@ -40,6 +47,7 @@ function LoginForm() {
           <Link key={l} href={p ? `/login?portal=${p}` : '/login'} role="tab" aria-selected={portal === p} className={`rounded-lg px-2 py-2 text-center font-semibold transition ${portal === p ? 'bg-white text-forest shadow-card' : 'text-forest/70 hover:text-forest'}`}>{l}</Link>
         ))}
       </div>
+      {challenge ? <TwoStepCodeForm challenge={challenge} onDone={finish} onRestart={(message) => { setChallenge(null); setPassword(''); errors.set(new Error(message)); }} /> : (
       <form onSubmit={submit} className="grid gap-4" noValidate>
         {errors.message && <Alert>{errors.message}</Alert>}
         <Field label="Email" required error={errors.field('email')}><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
@@ -53,6 +61,7 @@ function LoginForm() {
         <Button size="lg" loading={busy}>Sign in</Button>
         <p className="text-[13px] text-muted">After 5 wrong attempts the account is locked for 15 minutes to protect it.</p>
       </form>
+      )}
     </AuthShell>
   );
 }

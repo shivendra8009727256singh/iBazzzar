@@ -4,7 +4,10 @@ import {
   accountRegisterSchema, loginSchema, passwordChangeSchema, passwordResetSchema, contextSchema,
   businessProfileSchema, sellerProfileSchema,
 } from '../../../../packages/validation/src/index.js';
-import { hashPassword, verifyPassword, sha256, randomToken, DUMMY_HASH } from '../lib/security.js';
+import { randomBytes } from 'node:crypto';
+import QRCode from 'qrcode';
+import { hashPassword, verifyPassword, sha256, randomToken, DUMMY_HASH, encrypt, decrypt } from '../lib/security.js';
+import { newSecret, verifyTotp, otpauthUrl, base32Encode } from '../lib/totp.js';
 import { audit } from '../lib/audit.js';
 import { slugify } from '../lib/http.js';
 import { transaction } from '../lib/db.js';
@@ -18,6 +21,12 @@ import {
 
 export const MAX_FAILED_LOGINS = 5;
 export const LOCK_MINUTES = 15;
+/** Two-step sign-in: minutes to enter the code after the password, wrong codes allowed, backup codes issued. */
+export const MFA_CHALLENGE_MINUTES = 5;
+export const MFA_MAX_ATTEMPTS = 5;
+/** Wrong codes allowed per account within LOCK_MINUTES before the account is locked for LOCK_MINUTES. */
+export const MFA_ACCOUNT_LIMIT = 10;
+export const RECOVERY_CODES = 10;
 
 const userInclude = {
   roles: true,
@@ -110,7 +119,7 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     }
   };
 
-  const startSession = async (req, res, userId, { hours, alert = true } = {}) => {
+  const startSession = async (req, res, userId, { hours, alert = true, mfa = false } = {}) => {
     const token = randomToken();
     const ms = hours ? hours * 3_600_000 : SESSION_DAYS * 86_400_000;
     const userAgent = req.get('user-agent')?.slice(0, 300) ?? null;
@@ -118,12 +127,31 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     const previous = sessionTokens(req);
     if (previous.length) await prisma.session.deleteMany({ where: { id: { in: previous.map(sha256) } } });
     const { deviceId, isNew } = await recogniseDevice(req, res, userId, userAgent);
-    await prisma.session.create({
-      data: { id: sha256(token), userId, expiresAt: new Date(Date.now() + ms), userAgent, ip: req.ip, deviceId },
+    const session = await prisma.session.create({
+      data: { id: sha256(token), userId, expiresAt: new Date(Date.now() + ms), userAgent, ip: req.ip, deviceId, mfaVerifiedAt: mfa ? new Date() : null },
     });
     if (isNew && alert) await alertNewDevice(req, userId, userAgent);
     clearLegacyCookies(res);
     res.cookie(SESSION_COOKIE, token, { ...cookieOptions(config), maxAge: ms });
+    return session;
+  };
+
+  /**
+   * After a correct password: accounts with two-step sign-in get a short-lived challenge to answer with their code
+   * (no session yet); everyone else is signed in. Staff and the Admin get 12-hour sessions; staff without two-step
+   * sign-in are signed in but hold no staff powers until they set it up (see loadSession).
+   */
+  const afterPassword = async (req, res, user, { admin = false } = {}) => {
+    if (user.totpEnabledAt) {
+      const token = randomToken();
+      await prisma.mfaChallenge.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
+      await prisma.mfaChallenge.create({ data: { id: sha256(token), userId: user.id, admin, expiresAt: new Date(Date.now() + MFA_CHALLENGE_MINUTES * 60_000) } });
+      await audit(prisma, { actorId: user.id, action: 'user.password-accepted', entityType: 'user', entityId: user.id, ip: req.ip, metadata: { awaiting: 'two-step code' } });
+      return res.json({ mfaRequired: true, challenge: token });
+    }
+    const session = await startSession(req, res, user.id, admin || user.roles.length ? { hours: ADMIN_SESSION_HOURS } : {});
+    await audit(prisma, { actorId: user.id, action: admin ? 'admin.signed-in' : 'user.signed-in', entityType: 'user', entityId: user.id, ip: req.ip });
+    res.json({ user: await me(user.id, session) });
   };
 
   /** Shared password check with per-account lockout. Unknown emails take the same time and get the same answer. */
@@ -196,10 +224,8 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       throw new DomainError('This account signs in from the Admin sign-in page.', 403);
     }
     // Staff (operations, finance, support) can see customers' details and move money, so their sessions are as short as
-    // the Admin's.
-    await startSession(req, res, user.id, user.roles.length ? { hours: ADMIN_SESSION_HOURS } : {});
-    await audit(prisma, { actorId: user.id, action: 'user.signed-in', entityType: 'user', entityId: user.id, ip: req.ip });
-    res.json({ user: await me(user.id) });
+    // the Admin's, and their powers need two-step sign-in.
+    await afterPassword(req, res, user);
   });
 
   /** Admin only. Other accounts get the same answer as a wrong password, so the page reveals nothing. */
@@ -210,9 +236,157 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       await audit(prisma, { actorId: user.id, action: 'admin.denied', entityType: 'user', entityId: user.id, ip: req.ip });
       throw new DomainError('Email or password is incorrect', 401);
     }
-    await startSession(req, res, user.id, { hours: ADMIN_SESSION_HOURS });
-    await audit(prisma, { actorId: user.id, action: 'admin.signed-in', entityType: 'user', entityId: user.id, ip: req.ip });
-    res.json({ user: await me(user.id) });
+    await afterPassword(req, res, user, { admin: true });
+  });
+
+  // ───────────── Two-step sign-in (authenticator app) ─────────────
+  // Required for staff (their powers stay off until it's set up — see loadSession); optional for everyone else.
+  const isStaffUser = (user) => (user.roles ?? []).length > 0;
+  const lockUser = async (tx, id) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+    return tx.user.findUnique({ where: { id }, include: { roles: true } });
+  };
+  const newRecoveryCodes = async (tx, userId) => {
+    const codes = Array.from({ length: RECOVERY_CODES }, () => {
+      const raw = base32Encode(randomBytes(5)).toLowerCase();
+      return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+    });
+    await tx.recoveryCode.deleteMany({ where: { userId } });
+    await tx.recoveryCode.createMany({ data: codes.map((c) => ({ userId, codeHash: sha256(c) })) });
+    return codes;
+  };
+  /**
+   * Checks an authenticator code or an unused recovery code; the caller holds the user's row lock. A code from the app
+   * is accepted once (the step is remembered), a recovery code is used up. Returns 'app' | 'recovery' | null.
+   */
+  const checkSecondFactor = async (tx, user, { code, recoveryCode }) => {
+    if (recoveryCode) {
+      const normalised = String(recoveryCode).trim().toLowerCase().replace(/\s/g, '');
+      const row = await tx.recoveryCode.findFirst({ where: { userId: user.id, codeHash: sha256(normalised), usedAt: null } });
+      if (!row) return null;
+      await tx.recoveryCode.update({ where: { id: row.id }, data: { usedAt: new Date() } });
+      return 'recovery';
+    }
+    if (!user.totpSecretEnc) return null;
+    const step = verifyTotp(decrypt(user.totpSecretEnc, config.encryptionKey), code);
+    if (step === null || (user.totpLastStep != null && step <= user.totpLastStep)) return null;
+    await tx.user.update({ where: { id: user.id }, data: { totpLastStep: step } });
+    return 'app';
+  };
+  const codeField = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your app');
+
+  app.get('/api/auth/two-step', requireAuth, async (req, res) => {
+    const left = req.user.totpEnabledAt ? await prisma.recoveryCode.count({ where: { userId: req.user.id, usedAt: null } }) : 0;
+    res.json({ enabled: Boolean(req.user.totpEnabledAt), enabledAt: req.user.totpEnabledAt, required: isStaffUser(req.user), recoveryCodesLeft: left });
+  });
+
+  /** Starts setup: a new secret for the authenticator app (shown as a QR code). It takes effect once a code is confirmed. */
+  app.post('/api/auth/two-step/setup', requireAuth, async (req, res) => {
+    if (req.user.totpEnabledAt) throw new DomainError('Two-step sign-in is already on', 409);
+    const secret = newSecret();
+    await prisma.user.update({ where: { id: req.user.id }, data: { totpSecretEnc: encrypt(secret, config.encryptionKey), totpLastStep: null } });
+    const url = otpauthUrl({ secret, account: req.user.email });
+    res.json({ secret, otpauthUrl: url, qrSvg: await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) });
+  });
+
+  app.post('/api/auth/two-step/enable', requireAuth, limits.twoStep, async (req, res) => {
+    const { code } = z.object({ code: codeField }).parse(req.body);
+    const codes = await transaction(prisma, async (tx) => {
+      const user = await lockUser(tx, req.user.id);
+      if (user.totpEnabledAt) throw new DomainError('Two-step sign-in is already on', 409);
+      if (!user.totpSecretEnc) throw new DomainError('Start the setup again', 409);
+      if (!(await checkSecondFactor(tx, user, { code }))) throw new DomainError('That code isn’t right. Check that your phone’s time is set automatically and try the newest code.', 400, { code: 'Code not accepted' });
+      await tx.user.update({ where: { id: user.id }, data: { totpEnabledAt: new Date() } });
+      const fresh = await newRecoveryCodes(tx, user.id);
+      // This device just proved the code; every other session must sign in again with it.
+      await tx.session.update({ where: { id: req.session.id }, data: { mfaVerifiedAt: new Date() } });
+      await tx.session.deleteMany({ where: { userId: user.id, id: { not: req.session.id } } });
+      await audit(tx, { actorId: user.id, action: 'user.two-step-enabled', entityType: 'user', entityId: user.id, ip: req.ip });
+      await notifyCustomer(tx, user.id, { kind: 'security.two-step-on', title: 'Two-step sign-in is on', body: 'From now on, signing in needs a code from your authenticator app. If this wasn’t you, reset your password and contact IBazzzar support.', link: '/account/profile' });
+      return fresh;
+    });
+    res.json({ ok: true, recoveryCodes: codes });
+  });
+
+  app.post('/api/auth/two-step/disable', requireAuth, limits.twoStep, async (req, res) => {
+    const { password, code } = z.object({ password: z.string().min(1).max(200), code: codeField }).parse(req.body);
+    if (isStaffUser(req.user)) throw new DomainError('Two-step sign-in is required for staff accounts', 409);
+    if (!req.user.totpEnabledAt) throw new DomainError('Two-step sign-in is already off', 409);
+    if (!await verifyPassword(password, req.user.passwordHash)) throw new DomainError('Your password is incorrect', 401, { password: 'This password is incorrect' });
+    await transaction(prisma, async (tx) => {
+      const user = await lockUser(tx, req.user.id);
+      if (!(await checkSecondFactor(tx, user, { code }))) throw new DomainError('That code isn’t right', 400, { code: 'Code not accepted' });
+      await tx.user.update({ where: { id: user.id }, data: { totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null } });
+      await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
+      await audit(tx, { actorId: user.id, action: 'user.two-step-disabled', entityType: 'user', entityId: user.id, ip: req.ip });
+      await notifyCustomer(tx, user.id, { kind: 'security.two-step-off', title: 'Two-step sign-in was turned off', body: 'Signing in now needs only your password. If this wasn’t you, change your password straight away.', link: '/account/profile' });
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/two-step/recovery-codes', requireAuth, limits.twoStep, async (req, res) => {
+    const { code } = z.object({ code: codeField }).parse(req.body);
+    const codes = await transaction(prisma, async (tx) => {
+      const user = await lockUser(tx, req.user.id);
+      if (!user.totpEnabledAt) throw new DomainError('Turn on two-step sign-in first', 409);
+      if (!(await checkSecondFactor(tx, user, { code }))) throw new DomainError('That code isn’t right', 400, { code: 'Code not accepted' });
+      const fresh = await newRecoveryCodes(tx, user.id);
+      await audit(tx, { actorId: user.id, action: 'user.recovery-codes-renewed', entityType: 'user', entityId: user.id, ip: req.ip });
+      return fresh;
+    });
+    res.json({ recoveryCodes: codes });
+  });
+
+  /** Second step of signing in: the challenge from the password step plus a code from the app or a recovery code. */
+  app.post('/api/auth/two-step/verify', limits.twoStep, async (req, res) => {
+    const input = z.object({
+      challenge: z.string().regex(/^[a-f0-9]{64}$/),
+      code: z.string().trim().max(10).optional(),
+      recoveryCode: z.string().trim().max(20).optional(),
+    }).refine((v) => v.code || v.recoveryCode, { message: 'Enter the code from your app', path: ['code'] }).parse(req.body);
+    const id = sha256(input.challenge);
+    // Wrong codes are counted (committed) rather than thrown inside the transaction, so a rollback can't undo the count.
+    const outcome = await transaction(prisma, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mfa_challenges WHERE id = ${id} FOR UPDATE`;
+      const ch = await tx.mfaChallenge.findUnique({ where: { id } });
+      if (!ch) return { restart: true };
+      if (ch.expiresAt <= new Date()) { await tx.mfaChallenge.delete({ where: { id } }); return { restart: true }; }
+      const user = await lockUser(tx, ch.userId);
+      if (!user || user.status !== 'ACTIVE' || !user.totpEnabledAt) { await tx.mfaChallenge.delete({ where: { id } }); return { restart: true }; }
+      const via = await checkSecondFactor(tx, user, input.recoveryCode ? { recoveryCode: input.recoveryCode } : { code: input.code });
+      if (!via) {
+        const attempts = ch.attempts + 1;
+        if (attempts >= MFA_MAX_ATTEMPTS) await tx.mfaChallenge.delete({ where: { id } });
+        else await tx.mfaChallenge.update({ where: { id }, data: { attempts } });
+        await audit(tx, { actorId: user.id, action: 'user.two-step-failed', entityType: 'user', entityId: user.id, ip: req.ip });
+        // Across attempts too: whoever has the password can start new attempts, so wrong codes per account are capped
+        // and the account locks for a while (and its owner is told).
+        const recent = await tx.auditLog.count({ where: { actorId: user.id, action: 'user.two-step-failed', createdAt: { gte: new Date(Date.now() - LOCK_MINUTES * 60_000) } } });
+        if (recent >= MFA_ACCOUNT_LIMIT) {
+          await tx.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } });
+          await tx.mfaChallenge.deleteMany({ where: { userId: user.id } });
+          await audit(tx, { actorId: user.id, action: 'user.locked', entityType: 'user', entityId: user.id, ip: req.ip, metadata: { reason: 'two-step codes' } });
+          await notifyCustomer(tx, user.id, { kind: 'security.two-step-locked', title: 'Sign-in paused after wrong codes', body: `Someone entered your password correctly but then several wrong two-step codes. Sign-in is paused for ${LOCK_MINUTES} minutes. If this wasn’t you, change your password now.`, link: '/account/profile' });
+          return { locked: true };
+        }
+        return { wrong: true, left: MFA_MAX_ATTEMPTS - attempts };
+      }
+      await tx.mfaChallenge.delete({ where: { id } });
+      return { user, admin: ch.admin, via };
+    });
+    if (outcome.restart) throw new DomainError('Your sign-in timed out. Enter your password again.', 401, { challenge: 'restart' });
+    if (outcome.locked) throw new DomainError(`Too many wrong codes. Sign-in is paused for ${LOCK_MINUTES} minutes.`, 429, { challenge: 'restart' });
+    if (outcome.wrong) {
+      throw new DomainError(outcome.left > 0 ? `That code isn’t right. ${outcome.left} ${outcome.left === 1 ? 'try' : 'tries'} left.` : 'Too many wrong codes. Enter your password again.', 401, outcome.left > 0 ? { code: 'Code not accepted' } : { challenge: 'restart' });
+    }
+    const { user } = outcome;
+    const session = await startSession(req, res, user.id, { hours: outcome.admin || isStaffUser(user) ? ADMIN_SESSION_HOURS : undefined, mfa: true });
+    await audit(prisma, { actorId: user.id, action: outcome.admin ? 'admin.signed-in' : 'user.signed-in', entityType: 'user', entityId: user.id, ip: req.ip, metadata: { twoStep: outcome.via } });
+    if (outcome.via === 'recovery') {
+      const left = await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
+      await notifyCustomer(prisma, user.id, { kind: 'security.recovery-code-used', title: 'A recovery code was used to sign in', body: `${left} recovery code${left === 1 ? '' : 's'} left. If this wasn’t you, change your password and contact IBazzzar support.`, link: '/account/profile' });
+    }
+    res.json({ user: await me(user.id, session) });
   });
 
   app.post('/api/auth/logout', async (req, res) => {

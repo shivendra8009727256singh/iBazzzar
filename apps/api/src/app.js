@@ -51,6 +51,9 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
     // Page renders from our own web server skip the per-address limit (they carry every visitor's page loads).
     global: limiter({ windowMs: 60_000, limit: 300, store: store('global'), skip: (req) => isInternalRequest(req, config.internalKey) }),
     auth: limiter({ windowMs: 15 * 60_000, limit: 30, store: store('auth') }),
+    // Two-step codes have their own budget, so typing a few wrong codes doesn't also block signing in; each attempt
+    // and each account have stricter limits of their own (modules/auth.js).
+    twoStep: limiter({ windowMs: 15 * 60_000, limit: 40, store: store('two-step') }),
     adminLogin: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('admin-login') }),
     reset: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('reset') }),
     checkout: limiter({ windowMs: 60_000, limit: 20, store: store('checkout') }),

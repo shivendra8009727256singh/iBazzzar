@@ -266,12 +266,19 @@ model User {
   deletedAt        DateTime?  @db.Timestamptz(3)
   failedLogins     Int        @default(0)
   lockedUntil      DateTime?  @db.Timestamptz(3)
+  /// Two-step sign-in (authenticator app). The secret is AES-GCM encrypted with APP_ENCRYPTION_KEY; it is set while
+  /// setting up and becomes active when totpEnabledAt is set. totpLastStep blocks reusing a code.
+  totpSecretEnc    String?
+  totpEnabledAt    DateTime?  @db.Timestamptz(3)
+  totpLastStep     Int?
   demo             Boolean    @default(false)
   createdAt        DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime   @updatedAt @db.Timestamptz(3)
 
   sessions            Session[]
   knownDevices        KnownDevice[]
+  recoveryCodes       RecoveryCode[]
+  mfaChallenges       MfaChallenge[]
   roles               UserRole[]
   addresses           Address[]
   orgMemberships      OrganizationMember[]
@@ -304,11 +311,39 @@ model Session {
   lastSeenAt           DateTime @default(now()) @db.Timestamptz(3)
   /// The browser (known_devices.id) this session was started from.
   deviceId             String?
+  /// When this session passed two-step sign-in. Staff powers need it.
+  mfaVerifiedAt        DateTime? @db.Timestamptz(3)
   user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
   @@map("sessions")
+}
+
+/// One-time backup codes for two-step sign-in (stored as SHA-256 hashes).
+model RecoveryCode {
+  id       String    @id @default(uuid()) @db.Uuid
+  userId   String    @db.Uuid
+  codeHash String
+  usedAt   DateTime? @db.Timestamptz(3)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
+/// A password check that passed and now waits for the two-step code. id is the SHA-256 of the token given to the browser.
+model MfaChallenge {
+  id        String   @id
+  userId    String   @db.Uuid
+  admin     Boolean  @default(false)
+  attempts  Int      @default(0)
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mfa_challenges")
 }
 
 /// Browsers that have signed in to an account, identified by a long-lived random cookie (stored hashed). A sign-in from

@@ -128,6 +128,13 @@ describe('Staff permissions', () => {
     // Role changes sign the person out, so they sign in again.
     const support = ctx.agent();
     await support.post('/api/auth/login').send({ email: agentUser.email, password: 'Correct horse battery 9' });
+    // Staff tools stay off until two-step sign-in is set up.
+    const blocked = await support.get('/api/support/queue');
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.fields).toEqual({ twoStep: 'required' });
+    expect((await support.get('/api/auth/me')).body.user).toMatchObject({ staffRole: 'SUPPORT', mfaRequired: true, mfaEnabled: false });
+    await ctx.enableTwoStep(support);
+    expect((await support.get('/api/auth/me')).body.user).toMatchObject({ mfaRequired: false, mfaEnabled: true });
     expect((await support.get('/api/support/queue')).status).toBe(200);
     expect((await support.get('/api/admin/finance')).status).toBe(403);
     expect((await support.get('/api/admin/dashboard')).status).toBe(403);

@@ -5,6 +5,7 @@
 //   ADMIN_PASSWORD=<at least 16 characters>
 //
 // Usage: npm run admin:create        (or: node scripts/create-admin.mjs)
+//        npm run admin:create -- --reset-two-step   (also turns off two-step sign-in, e.g. after losing the phone)
 // Safe to run again: it updates the password to the current .env value and unlocks the account.
 // The Admin signs in at /admin/login. Registration and the admin console can never grant this role.
 import { config as loadEnv } from 'dotenv';
@@ -18,6 +19,7 @@ loadEnv({ path: fileURLToPath(new URL('../.env', import.meta.url)), quiet: true 
 const name = (process.env.ADMIN_NAME || 'IBazzzar Admin').trim();
 const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const password = String(process.env.ADMIN_PASSWORD || '');
+const resetTwoStep = process.argv.includes('--reset-two-step');
 
 function fail(message) {
   console.error(`\n✗ ${message}\n`);
@@ -49,15 +51,22 @@ try {
     await tx.userRole.deleteMany({ where: { userId: user.id, role: { not: 'ADMIN' } } });
     await tx.userRole.upsert({ where: { userId_role: { userId: user.id, role: 'ADMIN' } }, create: { userId: user.id, role: 'ADMIN' }, update: {} });
     await tx.session.deleteMany({ where: { userId: user.id } });
+    // The Admin must use two-step sign-in; after a reset it is set up again at the next sign-in.
+    if (resetTwoStep) {
+      await tx.user.update({ where: { id: user.id }, data: { totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null } });
+      await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
+      await tx.mfaChallenge.deleteMany({ where: { userId: user.id } });
+    }
     await tx.auditLog.create({
-      data: { actorId: 'cli', action: created ? 'admin.created' : 'admin.reset', entityType: 'user', entityId: user.id, metadata: { revokedFrom: others.map((o) => o.user.email) } },
+      data: { actorId: 'cli', action: created ? 'admin.created' : 'admin.reset', entityType: 'user', entityId: user.id, metadata: { revokedFrom: others.map((o) => o.user.email), twoStepReset: resetTwoStep } },
     });
     return { created, revoked: others.map((o) => o.user.email) };
   });
 
   console.log(`\n✓ Admin ${result.created ? 'created' : 'updated'}: ${email}`);
   if (result.revoked.length) console.log(`  Admin role removed from: ${result.revoked.join(', ')}`);
-  console.log('  Sign in at /admin/login with the email and password from .env.\n');
+  if (resetTwoStep) console.log('  Two-step sign-in was turned off for this account.');
+  console.log('  Sign in at /admin/login with the email and password from .env; the console then asks you to set up two-step sign-in.\n');
 } finally {
   await prisma.$disconnect();
 }

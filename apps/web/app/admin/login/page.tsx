@@ -6,6 +6,7 @@ import { Eye, EyeOff, ShieldCheck, Lock } from 'lucide-react';
 import { post } from '@/lib/api';
 import type { User } from '@/lib/types';
 import { Logo } from '@/components/logo';
+import { TwoStepCodeForm } from '@/components/two-step';
 import { Alert, Button, Field, Input, useFormErrors } from '@/components/ui';
 
 /** Separate sign-in for the single Admin account. Other accounts are refused here, and this account is refused on /login. */
@@ -16,17 +17,23 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
   const errors = useFormErrors();
+
+  const finish = async (user: User) => {
+    qc.setQueryData(['me'], user);
+    await qc.invalidateQueries();
+    router.push('/admin');
+    router.refresh();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); errors.clear();
     try {
-      const { user } = await post<{ user: User }>('/auth/admin/login', { email, password });
-      qc.setQueryData(['me'], user);
-      await qc.invalidateQueries();
-      router.push('/admin');
-      router.refresh();
+      const res = await post<{ user?: User; mfaRequired?: boolean; challenge?: string }>('/auth/admin/login', { email, password });
+      if (res.mfaRequired && res.challenge) { setChallenge(res.challenge); setBusy(false); return; }
+      if (res.user) await finish(res.user);
     } catch (err) { errors.set(err); setBusy(false); }
   };
 
@@ -39,6 +46,7 @@ export default function AdminLoginPage() {
             <span className="size-10 rounded-xl bg-emerald text-gold-light grid place-items-center"><ShieldCheck size={20} /></span>
             <div><h1 className="text-2xl">Admin sign in</h1><p className="text-sm text-muted">Restricted area. Every attempt is recorded.</p></div>
           </div>
+          {challenge ? <div className="mt-6"><TwoStepCodeForm challenge={challenge} onDone={finish} onRestart={(message) => { setChallenge(null); setPassword(''); errors.set(new Error(message)); }} /></div> : (
           <form onSubmit={submit} className="grid gap-4 mt-6" noValidate>
             {errors.message && <Alert>{errors.message}</Alert>}
             <Field label="Email" required error={errors.field('email')}><Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -51,6 +59,7 @@ export default function AdminLoginPage() {
             <Button size="lg" loading={busy}><Lock size={16} />Sign in to the console</Button>
             <p className="text-[13px] text-muted">Sessions end after 12 hours. Five wrong passwords lock the account for 15 minutes. The password is managed with the server’s admin script, not by email reset.</p>
           </form>
+          )}
         </div>
       </div>
     </div>

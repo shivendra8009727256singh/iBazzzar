@@ -6,6 +6,7 @@ import { requireStaff } from '../../http/middleware.js';
 import { transaction, toPaise } from '../../lib/db.js';
 import { audit, notify, notifyStoreOwners } from '../../lib/audit.js';
 import { ilike } from '../../lib/http.js';
+import { notifyCustomer } from '../../lib/email.js';
 import { listParams, sendList, bulkInput } from '../../lib/admin-list.js';
 import { EDITABLE_ROLES, CAPABILITY_LABELS, permissionMatrix, invalidatePermissions } from '../../services/permissions.js';
 import { creditOutstanding } from '../../services/orders.js';
@@ -88,7 +89,7 @@ export function registerAdminPeople(app, { prisma }) {
     res.json({
       user: {
         id: u.id, name: u.name, email: u.email, phone: u.phone, status: u.status, createdAt: u.createdAt, emailVerifiedAt: u.emailVerifiedAt,
-        marketingOptIn: u.marketingOptIn, roles: u.roles.map((r) => r.role), locked: !!u.lockedUntil && u.lockedUntil > new Date(),
+        marketingOptIn: u.marketingOptIn, roles: u.roles.map((r) => r.role), locked: !!u.lockedUntil && u.lockedUntil > new Date(), twoStep: Boolean(u.totpEnabledAt),
         guest: u.passwordHash === 'guest$unset', isAdmin: isAdminUser(u),
       },
       stats: {
@@ -152,6 +153,29 @@ export function registerAdminPeople(app, { prisma }) {
     const { count } = await prisma.session.deleteMany({ where: { userId: id } });
     await audit(prisma, { actorId: req.user.id, action: 'user.signed-out-everywhere', entityType: 'user', entityId: id, metadata: { sessions: count } });
     res.json({ ok: true, sessions: count });
+  });
+
+  /**
+   * Someone lost their authenticator phone and recovery codes: the Admin turns their two-step sign-in off and signs
+   * them out everywhere. Staff must set it up again before their tools work. The Admin's own account is reset only
+   * with the server script (npm run admin:create -- --reset-two-step).
+   */
+  app.post('/api/admin/users/:id/two-step-reset', requireStaff('staff.manage'), async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const { reason } = z.object({ reason: z.string().trim().min(5, 'Please note how you confirmed it is really them (at least 5 characters)').max(300) }).parse(req.body ?? {});
+    const target = await prisma.user.findUnique({ where: { id }, include: { roles: true } });
+    if (!target) throw new DomainError('User not found', 404);
+    if (isAdminUser(target)) throw new DomainError('The Admin account is managed with the server script', 403);
+    if (!target.totpEnabledAt && !target.totpSecretEnc) throw new DomainError('Two-step sign-in is not on for this account', 409);
+    await prisma.$transaction([
+      prisma.user.update({ where: { id }, data: { totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null } }),
+      prisma.recoveryCode.deleteMany({ where: { userId: id } }),
+      prisma.mfaChallenge.deleteMany({ where: { userId: id } }),
+      prisma.session.deleteMany({ where: { userId: id } }),
+      prisma.auditLog.create({ data: { actorId: req.user.id, action: 'user.two-step-reset', entityType: 'user', entityId: id, metadata: { reason } } }),
+    ]);
+    await notifyCustomer(prisma, id, { kind: 'security.two-step-reset', title: 'Your two-step sign-in was reset', body: 'IBazzzar support turned off two-step sign-in on your account and signed you out. Sign in and set it up again. If you didn’t ask for this, contact support straight away.', link: '/account/profile' });
+    res.json({ ok: true });
   });
 
   app.post('/api/admin/users/bulk', requireStaff('users.manage'), async (req, res) => {

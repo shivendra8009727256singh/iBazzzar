@@ -68,6 +68,12 @@ export function loadSession(prisma) {
         req.session = session;
         req.user = session.user;
         req.staffRoles = session.user.roles.map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
+        // Staff powers need a session that passed two-step sign-in. Until then the person is signed in as an ordinary
+        // account and the console asks them to set it up (or sign in again with the code).
+        if (req.staffRoles.length && !session.mfaVerifiedAt) {
+          req.mfaPending = true;
+          req.staffRoles = [];
+        }
       }
     }
     req.staffRoles ??= [];
@@ -85,6 +91,8 @@ export function publicUser(user, session) {
   return {
     id: user.id, name: user.name, email: user.email, phone: user.phone, emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt, marketingOptIn: user.marketingOptIn,
+    // Two-step sign-in: on for this account; and, for staff, whether this session still has to pass it.
+    mfaEnabled: Boolean(user.totpEnabledAt), mfaRequired: roles.length > 0 && !session?.mfaVerifiedAt,
     staffRole: roles[0] ?? null, staffRoleLabel: roles[0] ? staffRoles[roles[0]].label : null, roles,
     organizations, stores,
     activeOrganizationId: session?.activeOrganizationId && organizations.some((o) => o.id === session.activeOrganizationId) ? session.activeOrganizationId : organizations[0]?.id ?? null,
@@ -99,6 +107,7 @@ export function requireAuth(req, _res, next) {
 
 export const requireStaff = (capability) => (req, _res, next) => {
   if (!req.user) throw new DomainError('Please sign in to continue', 401);
+  if (req.mfaPending) throw new DomainError('Set up two-step sign-in to use staff tools.', 403, { twoStep: 'required' });
   if (!req.can(capability)) throw new DomainError('Your staff role doesn’t include this action. Ask the Admin if you need access.', 403);
   next();
 };
