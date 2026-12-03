@@ -121,7 +121,9 @@
   .checkbox { width: 18px; height: 18px; accent-color: var(--color-emerald); flex-shrink: 0; margin-top: 2px; }
 
   /* Surfaces */
-  .card { background: #fff; border: 1px solid var(--color-line); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+  /* A card is always white, so it sets its own dark text: inside a dark section (.surface-emerald sets light text) it must
+     not inherit that light colour. Utility classes such as text-white still override this. */
+  .card { background: #fff; color: var(--color-ink); border: 1px solid var(--color-line); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
   .card-pad { padding: 20px; }
   @media (min-width: 768px) { .card-pad { padding: 24px; } }
   .panel { background: var(--color-cream); border: 1px solid var(--color-line); border-radius: var(--radius-card); }
