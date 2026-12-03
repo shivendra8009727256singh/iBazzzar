@@ -103,7 +103,9 @@
   .btn-icon { min-height: 40px; width: 40px; padding: 0; border-radius: 10px; }
 
   /* Forms */
-  .field { display: grid; gap: 6px; }
+  /* align-content: start — when a row of fields is taller (a neighbour has a hint or error), the extra height stays
+     below this field instead of being shared between its label and input, so inputs in a row stay level and equal. */
+  .field { display: grid; gap: 6px; align-content: start; }
   .label { font-size: 14px; font-weight: 600; color: var(--color-ink); }
   .hint { font-size: 13px; color: var(--color-muted); }
   .error-text { font-size: 13px; color: var(--color-danger); font-weight: 500; }

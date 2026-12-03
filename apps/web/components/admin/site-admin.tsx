@@ -214,7 +214,7 @@ export function HeroSlides({ banners, refetch }: { banners: BannerRow[]; refetch
               <Field label="Text colour"><Select value={d.theme} onChange={(e) => set({ theme: e.target.value as Draft['theme'] })}><option value="dark">Light text (for dark backgrounds)</option><option value="light">Dark text (for light backgrounds)</option></Select></Field>
               <Field label="Background colour">
                 <div className="flex items-center gap-2">
-                  <input type="color" aria-label="Pick background colour" value={/^#[0-9a-f]{6}$/i.test(d.bgColor) ? d.bgColor : '#174b37'} onChange={(e) => set({ bgColor: e.target.value })} className="h-11 w-14 rounded-lg border border-line cursor-pointer bg-white p-1" />
+                  <input type="color" aria-label="Pick background colour" value={/^#[0-9a-f]{6}$/i.test(d.bgColor) ? d.bgColor : '#174b37'} onChange={(e) => set({ bgColor: e.target.value })} className="w-14 h-auto self-stretch rounded-lg border border-line cursor-pointer bg-white p-1" />
                   <Input value={d.bgColor} onChange={(e) => set({ bgColor: e.target.value })} placeholder="#174b37" />
                 </div>
               </Field>
