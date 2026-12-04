@@ -109,6 +109,13 @@ beforeAll(async () => {
   for (const a of Object.values(actors)) if (!a.agent) a.agent = await signIn(a.user.email);
   // Staff tools need two-step sign-in (the Admin's is set up by ctx.admin()).
   for (const a of Object.values(actors)) if (a.kind === 'staff' && a.role !== 'ADMIN') await ctx.enableTwoStep(a.agent);
+  // IBazzzar's own store exists, so the /api/admin/store handlers really run (not just answer "set it up first").
+  const setup = await actors.ADMIN.agent.post('/api/admin/own-store/setup').send({
+    name: 'Matrix Own Store', description: 'The platform store used by the role matrix test.', legalName: 'Matrix Private Limited', businessType: 'PRIVATE_LIMITED',
+    gstRegistered: false, contactPhone: '9876501234', pickupAddress: { line1: 'Plot 7', city: 'Pune', state: 'Maharashtra', pincode: '411026' },
+    warehouseName: 'Main warehouse', primaryCategory: 'Home & Living', codEnabled: true, handlingDays: 1, open: true,
+  });
+  if (setup.status !== 201) throw new Error(`own store setup: ${setup.status} ${JSON.stringify(setup.body)}`);
 }, 120_000);
 afterAll(async () => { await ctx?.close(); });
 
@@ -146,7 +153,11 @@ describe('route guards', () => {
   it('every role is admitted or refused exactly as its permissions say', async () => {
     const order = ['guest', 'customer', 'SUPPORT', 'FINANCE', 'OPERATIONS', 'sellerStaff', 'sellerOwner', 'bizBuyer', 'bizApprover', 'bizOwner', 'ADMIN'];
     const mismatches = [];
-    const guarded = ROUTES.filter((r) => r.guard !== null && !/\/(logout|sessions\/revoke-others|account\/delete)$/.test(r.path));
+    // Every route — public ones too — must never answer with a server error, whoever calls it with whatever ids.
+    const crashes = [];
+    // Routes that would end the actor's session or team membership mid-test are left out.
+    // The Admin sign-in is left out too: it allows only 10 attempts per address and has tests of its own.
+    const guarded = ROUTES.filter((r) => !/\/(logout|sessions\/revoke-others|account\/delete|leave|auth\/admin\/login)$/.test(r.path));
     for (const name of order) {
       const actor = actors[name];
       // Reads first, then writes, so a write can't change what a later read sees.
@@ -156,13 +167,104 @@ describe('route guards', () => {
         // A 403 that is a business rule rather than a role check (review photos need a delivered order).
         const ruleRefusal = res.status === 403 && /once you have received an order/.test(res.body.error ?? '');
         const passed = ![401, 403].includes(res.status) || ruleRefusal;
+        // 503 is a deliberate "not configured here" answer (the payment webhook without Razorpay keys), not a crash.
+        if (res.status >= 500 && res.status !== 503) crashes.push(`${name.padEnd(12)} ${r.method.toUpperCase().padEnd(6)} ${r.path} → ${res.status}`);
         if (shouldPass !== passed) mismatches.push(`${name.padEnd(12)} ${r.method.toUpperCase().padEnd(6)} ${r.path} → ${res.status} (expected ${shouldPass ? 'allowed' : 'refused'}) ${res.status === 403 || res.status === 401 ? res.body.error ?? '' : ''}`);
       }
       // Nothing above may have signed this actor out.
       if (actor.kind !== 'guest') expect((await call(actor.agent, 'get', '/api/auth/me')).status, `${name} still signed in`).toBe(200);
     }
+    expect(crashes).toEqual([]);
     expect(mismatches).toEqual([]);
-  }, 300_000);
+  }, 600_000);
+});
+
+describe('no route crashes', () => {
+  /** Real records of every kind, so routes with ids run against real data (an order, a store, an RFQ…). */
+  async function realIds() {
+    const p = ctx.prisma;
+    const first = async (model, args = {}) => (await p[model].findFirst({ ...args, select: { id: true } }))?.id;
+    // Put some activity in the database first: an order, a support request, a business request for quotes.
+    const listing = await ctx.listing('notebook-work-set');
+    const checkout = await actors.customer.agent.post('/api/checkout').set('Idempotency-Key', `matrix-${Date.now()}`).send({ items: [{ listingId: listing.id, quantity: listing.moq }], address: { name: 'Asha Rao', phone: '9876543210', line1: '12 Commerce Street', city: 'Pune', state: 'Maharashtra', pincode: '411002' }, paymentMethod: 'COD' });
+    if (checkout.status !== 201) throw new Error(`checkout: ${checkout.status}`);
+    await actors.customer.agent.post('/api/support/tickets').send({ subject: 'Where is my parcel?', message: 'It has not arrived yet, please check.', category: 'ORDER' });
+    const product = await p.catalogProduct.findUnique({ where: { slug: 'notebook-work-set' } });
+    await actors.bizOwner.agent.post('/api/business/rfqs').send({ title: 'Notebooks for the office', deliveryPincode: '411002', notes: 'A5 ruled, GST invoice please', items: [{ catalogProductId: product.id, description: 'Notebook work set', quantity: 50 }] });
+    const ids = await Promise.all([
+      first('order'), first('sellerOrder'), first('orderItem'), first('user'), first('catalogProduct'), first('productVariant'), first('sellerListing'),
+      first('sellerStore'), first('organization'), first('rfq'), first('quotation'), first('purchaseOrder'), first('returnRequest'), first('refund'),
+      first('supportTicket'), first('review'), first('coupon'), first('promotion'), first('banner'), first('category'), first('brand'), first('mediaAsset'),
+      first('shipment'), first('address'), first('notification'), first('paymentIntent'), first('teamInvitation'), first('orgDepartment'),
+    ]);
+    const slugs = [product.slug, (await p.sellerStore.findFirst())?.slug, (await p.cmsPage.findFirst())?.slug].filter(Boolean);
+    return { ids: [...new Set(ids.filter(Boolean))], slugs };
+  }
+
+  it('routes with ids run against real records of every kind without a server error', async () => {
+    const { ids, slugs } = await realIds();
+    const crashes = [];
+    const withParams = ROUTES.filter((r) => r.method === 'get' && r.path.includes(':'));
+    for (const name of ['ADMIN', 'sellerOwner', 'bizOwner', 'customer']) {
+      for (const r of withParams) {
+        if (name !== 'ADMIN' && r.path.startsWith('/api/admin/')) continue;
+        const names = [...r.path.matchAll(/:(\w+)/g)].map((m) => m[1]);
+        const values = names.some((n) => /slug|token|key/i.test(n)) ? slugs : ids;
+        for (const v of values) {
+          const url = r.path.replace(/:(\w+)/g, (_, n) => (/slug|token|key/i.test(n) ? encodeURIComponent(v) : v));
+          const res = await call(actors[name].agent, 'get', url);
+          if (res.status >= 500 && res.status !== 503) crashes.push(`${name} GET ${url} → ${res.status}`);
+        }
+      }
+    }
+    expect(crashes).toEqual([]);
+  }, 600_000);
+
+  it('lists and searches cope with odd query values', async () => {
+    const odd = [
+      '?page=-1&limit=abc&sort=bogus&dir=sideways',
+      '?page=99999&limit=100000',
+      '?q=%27%22%3B--%20DROP%20TABLE%20users&status=WHATEVER&verified=maybe',
+      `?q=${'x'.repeat(600)}`,
+      '?q=%E0%A4%A8%E0%A4%AE%E0%A4%B8%E0%A5%8D%E0%A4%A4%E0%A5%87&from=not-a-date&to=2026-13-45&month=2026-99',
+      '?format=csv&sort=created&dir=desc',
+      '?price_min=-5&price_max=abc&rating=9&brand=,,,&category=%00',
+    ];
+    const crashes = [];
+    const lists = ROUTES.filter((r) => r.method === 'get' && !r.path.includes(':'));
+    for (const name of ['guest', 'customer', 'sellerOwner', 'bizOwner', 'ADMIN']) {
+      for (const r of lists) {
+        for (const q of odd) {
+          const res = await call(actors[name].agent, 'get', `${r.path}${q}`);
+          if (res.status >= 500 && res.status !== 503) crashes.push(`${name} GET ${r.path}${q.slice(0, 60)} → ${res.status}`);
+        }
+      }
+    }
+    expect(crashes).toEqual([]);
+  }, 600_000);
+});
+
+describe('no route crashes on bad input', () => {
+  it('writes with malformed bodies are refused, never a server error', async () => {
+    const junk = [
+      { name: 'Bad\u0000name', email: 'a\u0000@b.c', description: 'x'.repeat(20_000), items: 'not-a-list', quantity: 'lots', pricePaise: 'abc', status: 'WHATEVER', id: 'not-a-uuid' },
+      { items: [{ listingId: 'x', quantity: -5 }], address: 'nowhere', amountPaise: -1, ids: ['nope'], action: 'explode', decision: 42, code: { a: 1 } },
+      [],
+      'just a string',
+    ];
+    const crashes = [];
+    const writes = ROUTES.filter((r) => r.method !== 'get' && !/\/(logout|sessions\/revoke-others|account\/delete|leave|auth\/admin\/login|auth\/login|auth\/register)$/.test(r.path));
+    for (const name of ['customer', 'sellerOwner', 'bizOwner', 'ADMIN']) {
+      for (const r of writes) {
+        for (const body of junk) {
+          const res = await actors[name].agent[r.method](fill(r.path)).set('x-internal-key', INTERNAL).send(body);
+          if (res.status >= 500 && res.status !== 503) crashes.push(`${name} ${r.method.toUpperCase()} ${r.path} ${JSON.stringify(body).slice(0, 40)} → ${res.status}`);
+        }
+      }
+      expect((await call(actors[name].agent, 'get', '/api/auth/me')).status, `${name} still signed in`).toBe(200);
+    }
+    expect(crashes).toEqual([]);
+  }, 900_000);
 });
 
 describe('who can see the Admin sign-in', () => {

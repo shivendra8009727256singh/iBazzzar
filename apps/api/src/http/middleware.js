@@ -188,6 +188,13 @@ export function errorHandler(logger) {
     // Unique constraint races (e.g. two sign-ups with one email at the same moment) become a friendly conflict.
     if (error.code === 'P2002') return res.status(409).json({ error: 'This already exists. Please refresh and try again.' });
     if (error.code === 'P2025') return res.status(404).json({ error: 'That record no longer exists.' });
+    // A list asked for with a filter value that doesn't exist (e.g. ?status=WHATEVER): a bad request, not a crash.
+    // Only for reads — on a write the same error would point to a bug, so it stays a logged 500.
+    const badValue = error.name === 'PrismaClientValidationError' || error.meta?.driverAdapterError?.cause?.originalCode === '22P02';
+    if (badValue && req.method === 'GET') {
+      logger?.warn?.({ path: req.path, query: req.query }, 'Rejected a request with an invalid filter value');
+      return res.status(400).json({ error: 'One of the filters isn’t valid. Please check it and try again.' });
+    }
     const status = error instanceof DomainError || (error.status >= 400 && error.status < 600) ? error.status : 500;
     if (status >= 500) logger?.error({ err: error, path: req.path, method: req.method }, 'Request failed');
     res.status(status).json({
