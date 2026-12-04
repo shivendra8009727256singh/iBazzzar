@@ -331,7 +331,7 @@ function OrgDrawer({ id, can, onClose }: { id: string; can: Can; onClose: () => 
 }
 
 // ───────────── Sellers ─────────────
-type SellerRow = { id: string; slug: string; name: string; legalName: string; status: string; gstRegistered: boolean; gstin: string | null; pan: string | null; businessType: string; contactPhone: string; pickupAddress: Addr; primaryCategory: string | null; createdAt: string; owner: { name: string; email: string } | null; staff: number; listings: number; parcels: number; commissionBps: number | null; payoutHold: boolean; demo: boolean; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; verified: boolean } | null; payablePaise: number | null };
+type SellerRow = { id: string; slug: string; name: string; legalName: string; status: string; gstRegistered: boolean; gstin: string | null; pan: string | null; businessType: string; contactPhone: string; pickupAddress: Addr; primaryCategory: string | null; createdAt: string; owner: { name: string; email: string } | null; staff: number; listings: number; parcels: number; commissionBps: number | null; payoutHold: boolean; demo: boolean; platformStore?: boolean; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; verified: boolean } | null; payablePaise: number | null };
 type Seller360 = {
   seller: Omit<SellerRow, 'owner' | 'staff' | 'listings' | 'parcels' | 'payablePaise'> & { description: string; payoutHoldReason: string | null; codEnabled: boolean; handlingDays: number; payoutAccount: (SellerRow['payoutAccount'] & { bankName: string | null }) | null };
   team: { id: string; name: string; email: string; role: string }[];
@@ -346,7 +346,7 @@ export function Sellers({ can }: { can: Can }) {
   const list = useAdminTable<ListResponse & { sellers: SellerRow[] }>('/admin/sellers', ['status', 'hold', 'gst']);
   const [open, setOpen] = useOpenParam();
   const columns: Column<SellerRow>[] = [
-    { key: 'name', label: 'Store', sort: 'name', always: true, render: (s) => <><p className="font-semibold">{s.name}</p><p className="text-xs text-muted">{s.legalName}</p></> },
+    { key: 'name', label: 'Store', sort: 'name', always: true, render: (s) => <><p className="font-semibold">{s.name}{s.platformStore && <Link href="/admin/store" className="ml-2 align-middle"><Badge tone="gold">Our store</Badge></Link>}</p><p className="text-xs text-muted">{s.legalName}</p></> },
     { key: 'category', label: 'Category', render: (s) => s.primaryCategory ?? '—' },
     { key: 'gstin', label: 'GSTIN', hidden: true, render: (s) => <span className="font-mono text-xs">{s.gstin ?? 'Not registered'}</span> },
     { key: 'owner', label: 'Owner', hidden: true, render: (s) => s.owner?.email ?? '—' },

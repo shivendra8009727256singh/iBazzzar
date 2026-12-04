@@ -94,7 +94,7 @@ function NewProduct() {
 
   return (
     <>
-      <PageHeader title={mode === 'variant' ? 'Add a variant' : 'Add a product'} description="Accurate listings with genuine photos are approved fastest." />
+      <PageHeader title={mode === 'variant' ? 'Add a variant' : 'Add a product'} description={ownStore ? 'Products are published on the site as soon as you save them.' : 'Accurate listings with genuine photos are approved fastest.'} />
       {!variantOf && <Tabs value={mode} onChange={setMode} items={[{ value: 'new', label: 'Create a new product' }, { value: 'offer', label: 'Sell an item already in the catalogue' }]} />}
       <div className="grid gap-5 max-w-4xl">
         {errors.message && <Alert>{errors.message}</Alert>}

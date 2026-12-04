@@ -92,6 +92,7 @@ function Stock({ l, onSaved }: { l: Listing; onSaved: () => void }) {
 
 function Products() {
   const b = useStoreBase();
+  const ownStore = useIsOwnStore();
   const filter = useSearchParams().get('filter');
   const [tab, setTab] = useState(filter === 'low' ? 'LOW' : '');
   const [q, setQ] = useState('');
@@ -101,7 +102,7 @@ function Products() {
   const count = (s: string) => data.listings.filter((l) => l.status === s).length;
   return (
     <>
-      <PageHeader title="Products & stock" description="Price and stock changes go live at once. New products and content edits are reviewed first." actions={<Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link>} />
+      <PageHeader title="Products & stock" description={ownStore ? 'Every change goes live at once.' : 'Price and stock changes go live at once. New products and content edits are reviewed first.'} actions={<Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link>} />
       <div className="relative max-w-sm mb-4"><Search size={16} className="absolute left-3 top-3.5 text-muted" /><label htmlFor="ps" className="sr-only">Search your products</label><input id="ps" className="input pl-9" placeholder="Search by name or SKU" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <Tabs value={tab} onChange={setTab} items={[{ value: '', label: 'All', count: data.listings.length }, { value: 'APPROVED', label: 'Live', count: count('APPROVED') }, { value: 'PENDING', label: 'In review', count: count('PENDING') }, { value: 'CHANGES_REQUESTED', label: 'Needs changes', count: count('CHANGES_REQUESTED') }, { value: 'PAUSED', label: 'Paused', count: count('PAUSED') }, { value: 'LOW', label: 'Low stock' }]} />
       {rows.length ? (

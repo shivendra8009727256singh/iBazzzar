@@ -355,7 +355,7 @@ export function registerAdminPeople(app, { prisma }) {
       id: s.id, slug: s.slug, name: s.name, legalName: s.legalName, status: s.status, gstRegistered: s.gstRegistered, gstin: s.gstin, pan: s.pan, businessType: s.businessType,
       contactPhone: s.contactPhone, pickupAddress: s.pickupAddress, primaryCategory: s.primaryCategory?.name, createdAt: s.createdAt, description: s.description,
       owner: s.members.find((x) => x.role === 'OWNER')?.user ?? null, staff: s.members.length, listings: s._count.listings, parcels: s._count.sellerOrders,
-      commissionBps: s.commissionBps, payoutHold: s.payoutHold, demo: s.demo,
+      commissionBps: s.commissionBps, payoutHold: s.payoutHold, demo: s.demo, platformStore: Boolean(s.platformStore),
       payoutAccount: s.payoutAccount ? { accountHolder: s.payoutAccount.accountHolder, accountLast4: s.payoutAccount.accountLast4, ifsc: s.payoutAccount.ifsc, verified: s.payoutAccount.verified } : null,
       payablePaise: finance ? m(balances.find((b) => b.storeId === s.id)?._sum.amountPaise ?? 0) : null,
     }));
@@ -408,6 +408,8 @@ export function registerAdminPeople(app, { prisma }) {
   async function updateStore(tx, req, id, input) {
     const store = await tx.sellerStore.findUnique({ where: { id } });
     if (!store) throw new DomainError('Seller not found', 404);
+    // IBazzzar's own store has no commission, payouts or approval: it is opened, closed and edited under Our store.
+    if (store.platformStore) throw new DomainError('IBazzzar’s own store is managed under Our store → Store settings', 409);
     const { note, payoutVerified, ...data } = input;
     if (Object.keys(data).length) await tx.sellerStore.update({ where: { id }, data });
     if (payoutVerified !== undefined) {

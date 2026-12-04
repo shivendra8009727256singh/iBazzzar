@@ -91,6 +91,49 @@ test('the Admin runs IBazzzar’s own store from the console', async ({ browser 
       await expect(page.getByText(text).first()).toBeVisible();
     }
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/own-store-profit.png`, fullPage: true });
+
+    // The overview speaks for the own store: no bank-account prompt, no payable balance.
+    await page.goto('/admin/store');
+    await expect(page.getByText('Commission & payouts')).toBeVisible();
+    await expect(page.getByText('Add your bank account')).toHaveCount(0);
+    await expect(page.getByText('Payable balance')).toHaveCount(0);
+
+    // A customer orders; the order is packed and shipped from the console.
+    const { rows: [{ id: listingId }] } = await db.query('SELECT id FROM seller_listings WHERE sku = $1', [sku]);
+    const buyerCtx = await browser.newContext({ extraHTTPHeaders: { Origin: new URL(page.url()).origin } });
+    const buyerEmail = `own-buyer-${Date.now()}@example.test`;
+    expect((await buyerCtx.request.post('/api/auth/register', { data: { accountType: 'customer', name: 'Neha Kulkarni', email: buyerEmail, phone: `9${String(Date.now()).slice(-9)}`, password: 'Correct horse battery 9', acceptTerms: true } })).status()).toBe(201);
+    const placed = await buyerCtx.request.post('/api/checkout', { headers: { 'Idempotency-Key': `own-${Date.now()}` }, data: { items: [{ listingId, quantity: 2 }], address: { name: 'Neha Kulkarni', phone: '9876543210', line1: '12 Commerce Street', city: 'Pune', state: 'Maharashtra', pincode: '411002' }, paymentMethod: 'COD' } });
+    expect(placed.status()).toBe(201);
+    const orderNumber = (await placed.json()).order.number;
+    await page.goto('/admin/store/orders');
+    const parcel = page.locator('article').filter({ hasText: orderNumber }).first();
+    await expect(parcel).toBeVisible();
+    await parcel.getByRole('button', { name: 'Mark packed' }).click();
+    // A packed parcel moves to the "To ship" tab.
+    await expect(parcel).toHaveCount(0);
+    await page.getByRole('tab', { name: 'To ship' }).click();
+    await expect(parcel.getByRole('button', { name: 'Ship' })).toBeVisible();
+    await parcel.getByRole('button', { name: 'Ship' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm shipment' }).click();
+    await expect(page.getByText('Shipped. Invoice issued.')).toBeVisible();
+    const { rows: [shipped] } = await db.query(`SELECT so.status, i.number FROM seller_orders so JOIN orders o ON o.id = so."orderId" LEFT JOIN invoices i ON i."sellerOrderId" = so.id WHERE o.number = $1`, [orderNumber]);
+    expect(shipped.status).toBe('SHIPPED');
+    expect(shipped.number).toMatch(/^INV\//);
+
+    // An ordinary seller's hub is unchanged: products wait for review and there is no purchase-cost field.
+    const { rows: [sellerStore] } = await db.query(`SELECT id FROM seller_stores WHERE slug = 'the-everyday-collective'`);
+    const sellerCtx = await browser.newContext({ extraHTTPHeaders: { Origin: new URL(page.url()).origin } });
+    const sellerEmail = `own-seller-${Date.now()}@example.test`;
+    const reg = await sellerCtx.request.post('/api/auth/register', { data: { accountType: 'customer', name: 'Store Keeper', email: sellerEmail, phone: `8${String(Date.now()).slice(-9)}`, password: 'Correct horse battery 9', acceptTerms: true } });
+    await db.query(`INSERT INTO seller_members ("storeId", "userId", role) VALUES ($1, $2, 'OWNER')`, [sellerStore.id, (await reg.json()).user.id]);
+    const seller = await sellerCtx.newPage();
+    await seller.goto('/seller/products/new');
+    await expect(seller.getByRole('button', { name: 'Submit for review' })).toBeVisible();
+    await expect(seller.getByLabel('Purchase cost (₹ per unit)')).toHaveCount(0);
+    await seller.goto('/seller');
+    await expect(seller.getByText('Seller hub')).toBeVisible();
+    await expect(seller.getByText('Payable balance')).toBeVisible();
   } finally {
     await db.end();
   }

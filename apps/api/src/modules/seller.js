@@ -51,7 +51,7 @@ const parcelInclude = { order: true, items: true, invoice: true, shipments: { in
 
 /** Seller hub: the routes under /api/seller, for the people who own or staff a store. */
 export function registerSeller(app, ctx) {
-  mountStoreRoutes(app, ctx, { base: '/api/seller', seller: requireSeller(), owner: requireSeller({ owner: true }), anyStatus: requireSeller({ approved: false }), platform: false });
+  mountStoreRoutes(app, ctx, { base: '/api/seller', seller: requireSeller(), owner: requireSeller({ owner: true }), anyStatus: requireSeller({ approved: false }), isOwnStore: false });
 }
 
 /**
@@ -60,27 +60,28 @@ export function registerSeller(app, ctx) {
  * payouts, store staff and leaving a team don't apply to it.
  */
 export function registerOwnStoreRoutes(app, ctx, ownStore) {
-  mountStoreRoutes(app, ctx, { base: '/api/admin/store', seller: ownStore, owner: ownStore, anyStatus: ownStore, platform: true });
+  mountStoreRoutes(app, ctx, { base: '/api/admin/store', seller: ownStore, owner: ownStore, anyStatus: ownStore, isOwnStore: true });
 }
 
-function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, anyStatus, platform }) {
+function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, anyStatus, isOwnStore }) {
   // Seller-only routes answer "not found" on the own store.
-  const sellerOnly = (_req, _res, next) => next(platform ? new DomainError('Not available for IBazzzar’s own store', 404) : undefined);
+  const sellerOnly = (_req, _res, next) => next(isOwnStore ? new DomainError('Not available for IBazzzar’s own store', 404) : undefined);
 
   // ───────────── Dashboard ─────────────
   app.get(`${base}/overview`, anyStatus, async (req, res) => {
     const storeId = req.storeId;
     const store = await prisma.sellerStore.findUnique({ where: { id: storeId }, include: { primaryCategory: true, payoutAccount: true } });
-    if (store.status !== 'APPROVED') return res.json({ store: storeView(store, req.sellerRole), pending: true });
+    // A seller store that isn't approved shows its application state; the own store, when closed, still shows its numbers.
+    if (store.status !== 'APPROVED' && !isOwnStore) return res.json({ store: storeView(store, req.sellerRole), pending: true });
     const since = new Date(Date.now() - 30 * 86_400_000);
-    const platform = await getSetting(prisma, 'platform');
+    const platformSettings = await getSetting(prisma, 'platform');
     const [toPack, toShip, returns, rfqs, posToConfirm, lowStock, sales, daily, top, ratingRow, balance] = await Promise.all([
       prisma.sellerOrder.count({ where: { storeId, status: 'PENDING', order: { status: { notIn: ['AWAITING_PAYMENT', 'CANCELLED'] } } } }),
       prisma.sellerOrder.count({ where: { storeId, status: 'PACKED' } }),
       prisma.returnRequest.count({ where: { status: { in: ['REQUESTED', 'APPROVED'] }, sellerOrder: { storeId } } }),
       prisma.quotationRequest.count({ where: { storeId, rfq: { status: { in: ['OPEN', 'QUOTED'] } }, quotation: null } }),
       prisma.purchaseOrder.count({ where: { storeId, status: 'APPROVED' } }),
-      prisma.$queryRaw`SELECT COUNT(*)::int AS n FROM seller_listings l JOIN inventory_balances b ON b."listingId" = l.id WHERE l."storeId" = ${storeId}::uuid AND l.status = 'APPROVED' AND b."onHand" - b.reserved <= ${platform.lowStockThreshold}`,
+      prisma.$queryRaw`SELECT COUNT(*)::int AS n FROM seller_listings l JOIN inventory_balances b ON b."listingId" = l.id WHERE l."storeId" = ${storeId}::uuid AND l.status = 'APPROVED' AND b."onHand" - b.reserved <= ${platformSettings.lowStockThreshold}`,
       prisma.sellerOrder.aggregate({ where: { storeId, createdAt: { gte: since }, status: { not: 'CANCELLED' }, order: { status: { notIn: ['AWAITING_PAYMENT', 'CANCELLED'] } } }, _sum: { totalPaise: true }, _count: { _all: true } }),
       prisma.$queryRaw`SELECT to_char(date_trunc('day', so."createdAt" AT TIME ZONE 'Asia/Kolkata'), 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders, COALESCE(SUM(so."totalPaise"), 0)::bigint AS revenue
         FROM seller_orders so JOIN orders o ON o.id = so."orderId"
@@ -101,7 +102,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     res.json({
       store: storeView(store, req.sellerRole),
       queues: { toPack, toShip, returns, rfqs, posToConfirm, lowStock: lowStock[0].n },
-      metrics: { revenue30dPaise: m(sales._sum.totalPaise ?? 0), orders30d: sales._count._all, rating: ratingRow[0].count ? { average: Math.round(ratingRow[0].average * 10) / 10, count: ratingRow[0].count } : null, payablePaise: !platform && req.sellerRole === 'OWNER' ? m(balance._sum.amountPaise ?? 0) : null },
+      metrics: { revenue30dPaise: m(sales._sum.totalPaise ?? 0), orders30d: sales._count._all, rating: ratingRow[0].count ? { average: Math.round(ratingRow[0].average * 10) / 10, count: ratingRow[0].count } : null, payablePaise: !isOwnStore && req.sellerRole === 'OWNER' ? m(balance._sum.amountPaise ?? 0) : null },
       series: days,
       topProducts: top.map((t) => ({ name: t.name, units: t.units, revenuePaise: Number(t.revenue) })),
     });

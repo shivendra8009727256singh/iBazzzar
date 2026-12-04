@@ -180,3 +180,26 @@ describe('turning an existing store into the own store', () => {
     }
   });
 });
+
+describe('the own store is not handled like an ordinary seller', () => {
+  it('can’t be suspended, rejected or given commission from the sellers list; it is marked there', async () => {
+    const s = await store();
+    expect((await admin.agent.patch(`/api/admin/sellers/${s.id}`).send({ commissionBps: 1000 })).status).toBe(409);
+    expect((await admin.agent.patch(`/api/admin/sellers/${s.id}`).send({ status: 'SUSPENDED', note: 'Testing a suspension' })).status).toBe(409);
+    const bulk = await admin.agent.post('/api/admin/sellers/bulk').send({ ids: [s.id], action: 'suspend', reason: 'Bulk suspension test' });
+    expect(bulk.body.done).toBe(0);
+    expect(await store()).toMatchObject({ status: 'APPROVED', commissionBps: 0 });
+    const listed = (await admin.agent.get(`/api/admin/sellers?q=${encodeURIComponent(s.name)}`)).body.sellers.find((x) => x.id === s.id);
+    expect(listed.platformStore).toBe(true);
+  });
+
+  it('when closed, the overview still shows the store’s numbers (not an application under review)', async () => {
+    await admin.agent.patch('/api/admin/own-store').send({ open: false });
+    const overview = await admin.agent.get('/api/admin/store/overview');
+    expect(overview.status).toBe(200);
+    expect(overview.body.pending).toBeUndefined();
+    expect(overview.body.metrics).toBeTruthy();
+    expect(overview.body.metrics.payablePaise).toBeNull();
+    await admin.agent.patch('/api/admin/own-store').send({ open: true });
+  });
+});

@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { DailyBars } from '@/components/charts';
 import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, Stars } from '@/components/ui';
-import { useStoreBase } from '@/components/store-base';
+import { useIsOwnStore, useStoreBase } from '@/components/store-base';
 
 type Overview = {
   store: { name: string; status: string; role: string; slug: string; payoutAccount: { verified: boolean } | null };
@@ -19,13 +19,15 @@ type Overview = {
 
 export default function SellerOverview() {
   const b = useStoreBase();
+  const ownStore = useIsOwnStore();
+  const eyebrow = ownStore ? 'Our store' : 'Seller hub';
   const { data, error } = useQuery({ queryKey: [b, 'seller-overview'], queryFn: () => api<Overview>(`${b}/overview`) });
   if (error) return <Alert>{(error as Error).message}</Alert>;
   if (!data) return <Spinner />;
   if (data.pending) {
     return (
       <>
-        <PageHeader eyebrow="Seller hub" title={data.store.name} />
+        <PageHeader eyebrow={eyebrow} title={data.store.name} />
         <div className="card"><Empty title={data.store.status === 'PENDING' ? 'Application under review' : 'Store not active'} body={data.store.status === 'PENDING' ? 'Our team checks your store and tax details, usually within one working day. You’ll get a notification when you can start listing.' : 'Please contact seller support for details.'} action={<StatusBadge status={data.store.status} />} /></div>
       </>
     );
@@ -42,13 +44,15 @@ export default function SellerOverview() {
   ].filter((t) => t.n > 0);
   return (
     <>
-      <PageHeader eyebrow="Seller hub" title={data.store.name} actions={<><Link href={`/sellers/${data.store.slug}`} className="btn btn-outline">View storefront</Link><Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link></>} />
-      {data.store.role === 'OWNER' && !data.store.payoutAccount && <div className="mb-5"><Alert tone="warning" title="Add your bank account">Payouts are made only to a verified bank account. <Link href={`${b}/settings`} className="underline">Add it in store settings</Link>.</Alert></div>}
+      <PageHeader eyebrow={eyebrow} title={data.store.name} actions={<><Link href={`/sellers/${data.store.slug}`} className="btn btn-outline">View storefront</Link><Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link></>} />
+      {!ownStore && data.store.role === 'OWNER' && !data.store.payoutAccount && <div className="mb-5"><Alert tone="warning" title="Add your bank account">Payouts are made only to a verified bank account. <Link href={`${b}/settings`} className="underline">Add it in store settings</Link>.</Alert></div>}
       <div className="grid gap-4 grid-cols-2 xl:grid-cols-4 mb-6">
         <Stat label="Sales, last 30 days" value={formatMoney(m.revenue30dPaise)} icon={<IndianRupee size={18} />} tone="gold" />
         <Stat label="Orders, last 30 days" value={m.orders30d} icon={<Package size={18} />} />
         <Stat label="Customer rating" value={m.rating ? <Stars value={m.rating.average} count={m.rating.count} /> : '—'} icon={<Star size={18} />} tone="gold" />
-        <Stat label="Payable balance" value={m.payablePaise == null ? 'Owner only' : formatMoney(m.payablePaise)} hint="Delivered sales minus commission and refunds" icon={<IndianRupee size={18} />} />
+        {ownStore
+          ? <Stat label="Commission & payouts" value="None" hint="Sales are the company’s own revenue — see Profit" icon={<IndianRupee size={18} />} />
+          : <Stat label="Payable balance" value={m.payablePaise == null ? 'Owner only' : formatMoney(m.payablePaise)} hint="Delivered sales minus commission and refunds" icon={<IndianRupee size={18} />} />}
       </div>
       <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
         <section className="card card-pad"><DailyBars data={data.series!} value={(d: { revenuePaise: number }) => d.revenuePaise} format={formatMoney} label="Sales" /></section>
