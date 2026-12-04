@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { DailyBars } from '@/components/charts';
 import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, Stars } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 type Overview = {
   store: { name: string; status: string; role: string; slug: string; payoutAccount: { verified: boolean } | null };
@@ -17,7 +18,8 @@ type Overview = {
 };
 
 export default function SellerOverview() {
-  const { data, error } = useQuery({ queryKey: ['seller-overview'], queryFn: () => api<Overview>('/seller/overview') });
+  const b = useStoreBase();
+  const { data, error } = useQuery({ queryKey: [b, 'seller-overview'], queryFn: () => api<Overview>(`${b}/overview`) });
   if (error) return <Alert>{(error as Error).message}</Alert>;
   if (!data) return <Spinner />;
   if (data.pending) {
@@ -31,17 +33,17 @@ export default function SellerOverview() {
   const q = data.queues!;
   const m = data.metrics!;
   const tasks = [
-    { n: q.toPack, label: 'orders to pack', href: '/seller/orders?status=PENDING', icon: Package },
-    { n: q.toShip, label: 'packed, ready to ship', href: '/seller/orders?status=PACKED', icon: Truck },
-    { n: q.returns, label: 'returns to handle', href: '/seller/returns', icon: RotateCcw },
-    { n: q.rfqs, label: 'quotation requests', href: '/seller/rfqs', icon: FileText },
-    { n: q.posToConfirm, label: 'POs to confirm', href: '/seller/purchase-orders', icon: FileCheck2 },
-    { n: q.lowStock, label: 'listings low on stock', href: '/seller/products?filter=low', icon: AlertTriangle },
+    { n: q.toPack, label: 'orders to pack', href: `${b}/orders?status=PENDING`, icon: Package },
+    { n: q.toShip, label: 'packed, ready to ship', href: `${b}/orders?status=PACKED`, icon: Truck },
+    { n: q.returns, label: 'returns to handle', href: `${b}/returns`, icon: RotateCcw },
+    { n: q.rfqs, label: 'quotation requests', href: `${b}/rfqs`, icon: FileText },
+    { n: q.posToConfirm, label: 'POs to confirm', href: `${b}/purchase-orders`, icon: FileCheck2 },
+    { n: q.lowStock, label: 'listings low on stock', href: `${b}/products?filter=low`, icon: AlertTriangle },
   ].filter((t) => t.n > 0);
   return (
     <>
-      <PageHeader eyebrow="Seller hub" title={data.store.name} actions={<><Link href={`/sellers/${data.store.slug}`} className="btn btn-outline">View storefront</Link><Link href="/seller/products/new" className="btn btn-primary"><Plus size={16} />Add product</Link></>} />
-      {data.store.role === 'OWNER' && !data.store.payoutAccount && <div className="mb-5"><Alert tone="warning" title="Add your bank account">Payouts are made only to a verified bank account. <Link href="/seller/settings" className="underline">Add it in store settings</Link>.</Alert></div>}
+      <PageHeader eyebrow="Seller hub" title={data.store.name} actions={<><Link href={`/sellers/${data.store.slug}`} className="btn btn-outline">View storefront</Link><Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link></>} />
+      {data.store.role === 'OWNER' && !data.store.payoutAccount && <div className="mb-5"><Alert tone="warning" title="Add your bank account">Payouts are made only to a verified bank account. <Link href={`${b}/settings`} className="underline">Add it in store settings</Link>.</Alert></div>}
       <div className="grid gap-4 grid-cols-2 xl:grid-cols-4 mb-6">
         <Stat label="Sales, last 30 days" value={formatMoney(m.revenue30dPaise)} icon={<IndianRupee size={18} />} tone="gold" />
         <Stat label="Orders, last 30 days" value={m.orders30d} icon={<Package size={18} />} />

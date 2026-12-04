@@ -11,7 +11,7 @@ export const allCapabilities = [
   'dashboard', 'users.view', 'users.manage', 'staff.manage', 'approvals.manage', 'catalogue.manage',
   'orders.view', 'orders.manage', 'b2b.view', 'finance.view', 'finance.manage', 'returns.manage',
   'promotions.manage', 'cms.manage', 'media.manage', 'notifications.send', 'support.manage',
-  'reports.view', 'audit.view', 'settings.manage', 'shipping.manage',
+  'reports.view', 'audit.view', 'settings.manage', 'shipping.manage', 'store.manage',
 ];
 
 const capabilities = {

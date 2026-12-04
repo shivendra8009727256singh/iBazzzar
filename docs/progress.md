@@ -241,3 +241,12 @@ simultaneous orders (per customer and overall limit), saved order equals the cou
 - **Sign-ups** have their own limit (`REGISTRATIONS_PER_HOUR`, default 20 per address), so the "already registered" answer can't be used to check addresses in bulk.
 - Remaining audit note: `effect` inside the Prisma CLI (migrations only; the offered fix downgrades Prisma).
 - Tests: 224 API, 16 browser.
+
+## IBazzzar's own store, run from the admin console — 2026-12-04
+- **Our store** group in the console (permission `store.manage`: the Admin always; can be given to Operations). No separate seller account is needed.
+- It is an ordinary seller store marked `platformStore` (unique, so only one). The seller hub's screens and API handlers are reused: the API mounts the same routes under `/api/admin/store`, and the screens take their base from `components/store-base.tsx`. Bank account, payouts, store staff and "leave" don't apply to it (404).
+- Differences from other stores: products and offers go live without moderation (audited); no commission and no settlement/payout entries — its sales are the company's own revenue; its notices go to the staff who run it, linking into the console; the product page labels it **Official IBazzzar store** (no ranking preference).
+- Setup creates the store (or turns an existing approved seller store into it, keeping its products and orders). **Every detail can be changed later**: name, description, legal name, business type, GSTIN/PAN (validated, unique), phone, warehouse name and address, category, COD, dispatch days, open/closed. Without a GSTIN invoices are bills of supply; adding it applies to new invoices.
+- **Purchase cost** per product (optional) is copied onto each order line; **Profit** shows sales, GST, net sales, cost, gross profit and refunds by month, with CSV. Courier and gateway fees are not included.
+- Migration `202612040002_own_store` (additive). Tests: `tests/own-store.test.js` (10), `tests/e2e/own-store.spec.js`; role matrix now covers both mounts of the store routes.
+- Note: "Instamart" is a registered brand of another company; check the store name with a lawyer before launch (it can be changed in Store settings).

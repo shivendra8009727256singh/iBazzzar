@@ -7,7 +7,7 @@ export const DEFAULT_GST_BPS = 1800;
 const listingInclude = {
   tiers: { orderBy: { minQty: 'asc' } },
   inventory: true,
-  store: { select: { id: true, name: true, slug: true, status: true, stateCode: true, pickupAddress: true, codEnabled: true, handlingDays: true, gstRegistered: true } },
+  store: { select: { id: true, name: true, slug: true, status: true, stateCode: true, pickupAddress: true, codEnabled: true, handlingDays: true, gstRegistered: true, platformStore: true } },
   variant: {
     include: {
       product: {
@@ -56,6 +56,7 @@ export function shapeListing(row, promotion) {
     storeId: row.storeId,
     store: row.store,
     sellerName: row.store.name,
+    official: Boolean(row.store.platformStore),
     sellable: row.status === 'APPROVED' && row.store.status === 'APPROVED' && product.status === 'APPROVED',
     variantId: row.variantId,
     variantLabel: row.variant.label,
@@ -295,6 +296,7 @@ export function publicListing(l) {
     sellerId: l.storeId,
     sellerName: l.sellerName,
     sellerSlug: l.store.slug,
+    sellerOfficial: Boolean(l.official),
     demo: l.demo,
   };
 }

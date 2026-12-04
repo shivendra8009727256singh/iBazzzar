@@ -10,22 +10,25 @@ import { api, patch, post } from '@/lib/api';
 import { formatDateTime, formatMoney, label, rupeesToPaise, cn } from '@/lib/format';
 import { TierEditor } from '@/components/tier-editor';
 import { Alert, Badge, Button, Empty, Field, Input, Modal, PageHeader, Select, Spinner, StatusBadge, Tabs, useFormErrors } from '@/components/ui';
+import { useIsOwnStore, useStoreBase } from '@/components/store-base';
 
 type Listing = {
   id: string; sku: string; status: string; productStatus: string; ownsProduct: boolean; catalogProductId: string; slug: string; name: string; brand: string; variantLabel: string; image: string;
   pricePaise: number; mrpPaise: number; effectivePaise: number; promotion: { name: string } | null; moq: number; bulkPackUnits: number; wholesaleEnabled: boolean; codAllowed: boolean; returnable: boolean;
-  tiers: { minQty: number; pricePaise: number }[]; stock: number; onHand: number; reserved: number; taxRateBps: number; moderationNote: string | null; demo: boolean;
+  tiers: { minQty: number; pricePaise: number }[]; costPaise?: number | null; stock: number; onHand: number; reserved: number; taxRateBps: number; moderationNote: string | null; demo: boolean;
 };
 
 function EditListing({ l, onSaved }: { l: Listing; onSaved: () => void }) {
+  const b = useStoreBase();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ price: String(l.pricePaise / 100), mrp: String(l.mrpPaise / 100), moq: String(l.moq), pack: String(l.bulkPackUnits), wholesale: l.wholesaleEnabled, cod: l.codAllowed, returnable: l.returnable, tiers: l.tiers.map((t) => ({ min: String(t.minQty), price: String(t.pricePaise / 100) })) });
+  const ownStore = useIsOwnStore();
+  const [f, setF] = useState({ price: String(l.pricePaise / 100), mrp: String(l.mrpPaise / 100), cost: l.costPaise == null ? '' : String(l.costPaise / 100), moq: String(l.moq), pack: String(l.bulkPackUnits), wholesale: l.wholesaleEnabled, cod: l.codAllowed, returnable: l.returnable, tiers: l.tiers.map((t) => ({ min: String(t.minQty), price: String(t.pricePaise / 100) })) });
   const [busy, setBusy] = useState(false);
   const errors = useFormErrors();
   const save = async () => {
     setBusy(true); errors.clear();
     try {
-      await patch(`/seller/listings/${l.id}`, { pricePaise: rupeesToPaise(f.price), mrpPaise: rupeesToPaise(f.mrp), moq: Number(f.moq), bulkPackUnits: Number(f.pack), wholesaleEnabled: f.wholesale, codAllowed: f.cod, returnable: f.returnable, tiers: f.tiers.filter((t) => t.min && t.price).map((t) => ({ minQty: Number(t.min), pricePaise: rupeesToPaise(t.price) })) });
+      await patch(`${b}/listings/${l.id}`, { pricePaise: rupeesToPaise(f.price), mrpPaise: rupeesToPaise(f.mrp), moq: Number(f.moq), bulkPackUnits: Number(f.pack), wholesaleEnabled: f.wholesale, codAllowed: f.cod, returnable: f.returnable, ...(ownStore ? { costPaise: f.cost.trim() ? rupeesToPaise(f.cost) : null } : {}), tiers: f.tiers.filter((t) => t.min && t.price).map((t) => ({ minQty: Number(t.min), pricePaise: rupeesToPaise(t.price) })) });
       toast.success('Listing updated'); setOpen(false); onSaved();
     } catch (e) { errors.set(e); } finally { setBusy(false); }
   };
@@ -38,6 +41,7 @@ function EditListing({ l, onSaved }: { l: Listing; onSaved: () => void }) {
           <div className="grid gap-4 sm:grid-cols-4">
             <Field label="Selling price (₹)" error={errors.field('pricePaise')}><Input inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></Field>
             <Field label="MRP (₹)" error={errors.field('mrpPaise')}><Input inputMode="decimal" value={f.mrp} onChange={(e) => setF({ ...f, mrp: e.target.value })} /></Field>
+            {ownStore && <Field label="Purchase cost (₹ per unit)" error={errors.field('costPaise')} hint="For the profit report; leave empty if unknown"><Input inputMode="decimal" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value })} /></Field>}
             <Field label="Business MOQ" error={errors.field('moq')}><Input inputMode="numeric" value={f.moq} onChange={(e) => setF({ ...f, moq: e.target.value })} /></Field>
             <Field label="Pack size" error={errors.field('bulkPackUnits')}><Input inputMode="numeric" value={f.pack} onChange={(e) => setF({ ...f, pack: e.target.value })} /></Field>
           </div>
@@ -53,16 +57,17 @@ function EditListing({ l, onSaved }: { l: Listing; onSaved: () => void }) {
 }
 
 function Stock({ l, onSaved }: { l: Listing; onSaved: () => void }) {
+  const b = useStoreBase();
   const [open, setOpen] = useState(false);
   const [delta, setDelta] = useState('');
   const [reason, setReason] = useState('RECEIVED');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const errors = useFormErrors();
-  const { data } = useQuery({ queryKey: ['movements', l.id], queryFn: () => api<{ movements: { id: string; delta: number; reason: string; reference: string | null; createdAt: string }[] }>(`/seller/listings/${l.id}/movements`), enabled: open });
+  const { data } = useQuery({ queryKey: [b, 'movements', l.id], queryFn: () => api<{ movements: { id: string; delta: number; reason: string; reference: string | null; createdAt: string }[] }>(`${b}/listings/${l.id}/movements`), enabled: open });
   const save = async () => {
     setBusy(true); errors.clear();
-    try { await post(`/seller/listings/${l.id}/stock`, { delta: Number(delta), reason, ...(note ? { note } : {}) }); toast.success('Stock updated'); setDelta(''); setNote(''); onSaved(); } catch (e) { errors.set(e); } finally { setBusy(false); }
+    try { await post(`${b}/listings/${l.id}/stock`, { delta: Number(delta), reason, ...(note ? { note } : {}) }); toast.success('Stock updated'); setDelta(''); setNote(''); onSaved(); } catch (e) { errors.set(e); } finally { setBusy(false); }
   };
   return (
     <>
@@ -86,16 +91,17 @@ function Stock({ l, onSaved }: { l: Listing; onSaved: () => void }) {
 }
 
 function Products() {
+  const b = useStoreBase();
   const filter = useSearchParams().get('filter');
   const [tab, setTab] = useState(filter === 'low' ? 'LOW' : '');
   const [q, setQ] = useState('');
-  const { data, refetch } = useQuery({ queryKey: ['seller-listings', q], queryFn: () => api<{ listings: Listing[]; lowStockThreshold: number }>(`/seller/products${q ? `?q=${encodeURIComponent(q)}` : ''}`) });
+  const { data, refetch } = useQuery({ queryKey: [b, 'seller-listings', q], queryFn: () => api<{ listings: Listing[]; lowStockThreshold: number }>(`${b}/products${q ? `?q=${encodeURIComponent(q)}` : ''}`) });
   if (!data) return <Spinner />;
   const rows = data.listings.filter((l) => (tab === 'LOW' ? l.status === 'APPROVED' && l.stock <= data.lowStockThreshold : !tab || l.status === tab));
   const count = (s: string) => data.listings.filter((l) => l.status === s).length;
   return (
     <>
-      <PageHeader title="Products & stock" description="Price and stock changes go live at once. New products and content edits are reviewed first." actions={<Link href="/seller/products/new" className="btn btn-primary"><Plus size={16} />Add product</Link>} />
+      <PageHeader title="Products & stock" description="Price and stock changes go live at once. New products and content edits are reviewed first." actions={<Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link>} />
       <div className="relative max-w-sm mb-4"><Search size={16} className="absolute left-3 top-3.5 text-muted" /><label htmlFor="ps" className="sr-only">Search your products</label><input id="ps" className="input pl-9" placeholder="Search by name or SKU" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <Tabs value={tab} onChange={setTab} items={[{ value: '', label: 'All', count: data.listings.length }, { value: 'APPROVED', label: 'Live', count: count('APPROVED') }, { value: 'PENDING', label: 'In review', count: count('PENDING') }, { value: 'CHANGES_REQUESTED', label: 'Needs changes', count: count('CHANGES_REQUESTED') }, { value: 'PAUSED', label: 'Paused', count: count('PAUSED') }, { value: 'LOW', label: 'Low stock' }]} />
       {rows.length ? (
@@ -114,14 +120,14 @@ function Products() {
               <div className="flex flex-wrap gap-2">
                 <EditListing l={l} onSaved={refetch} />
                 <Stock l={l} onSaved={refetch} />
-                {['APPROVED', 'PAUSED'].includes(l.status) && <Button size="sm" variant="ghost" onClick={async () => { await patch(`/seller/listings/${l.id}`, { paused: l.status === 'APPROVED' }); refetch(); }}>{l.status === 'APPROVED' ? 'Pause' : 'Resume'}</Button>}
-                {l.ownsProduct && <Link href={`/seller/products/new?variantOf=${l.catalogProductId}`} className="btn btn-ghost btn-sm">Add variant</Link>}
+                {['APPROVED', 'PAUSED'].includes(l.status) && <Button size="sm" variant="ghost" onClick={async () => { await patch(`${b}/listings/${l.id}`, { paused: l.status === 'APPROVED' }); refetch(); }}>{l.status === 'APPROVED' ? 'Pause' : 'Resume'}</Button>}
+                {l.ownsProduct && <Link href={`${b}/products/new?variantOf=${l.catalogProductId}`} className="btn btn-ghost btn-sm">Add variant</Link>}
                 {l.status === 'APPROVED' && <Link href={`/products/${l.slug}`} className="btn btn-ghost btn-sm">View</Link>}
               </div>
             </article>
           ))}
         </div>
-      ) : <div className="card"><Empty title="No products here" action={<Link href="/seller/products/new" className="btn btn-primary">Add your first product</Link>} /></div>}
+      ) : <div className="card"><Empty title="No products here" action={<Link href={`${b}/products/new`} className="btn btn-primary">Add your first product</Link>} /></div>}
     </>
   );
 }

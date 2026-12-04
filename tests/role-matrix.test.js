@@ -43,6 +43,16 @@ function readRoutes() {
       }
       routes.push({ method, path: route, guard, file: path.basename(file) });
     }
+    // Store routes are written once with a `${base}` prefix and mounted twice: for sellers under /api/seller, and for
+    // IBazzzar's own store under /api/admin/store, where staff with store.manage are let in. Seller-only routes
+    // (bank account, payouts, store staff) don't exist on the own store.
+    for (const m of src.matchAll(/app\.(get|post|put|patch|delete)\(`\$\{base\}([^`]*)`,([^\n]*)/g)) {
+      const [, method, sub, rest] = m;
+      const args = rest.split(/async\s*\(|\(req,|fulfil\(/)[0].split(',').map((a) => a.trim());
+      const sellerGuard = args.includes('owner') ? { seller: 'owner' } : { seller: 'any' };
+      routes.push({ method, path: `/api/seller${sub}`, guard: sellerGuard, file: path.basename(file) });
+      if (!args.includes('sellerOnly')) routes.push({ method, path: `/api/admin/store${sub}`, guard: { staff: 'store.manage' }, file: path.basename(file) });
+    }
   }
   return routes;
 }
@@ -121,6 +131,10 @@ const call = (agent, method, url) => (method === 'get' ? agent.get(url) : agent[
 describe('route guards', () => {
   it('reads the route list from the API', () => {
     expect(ROUTES.length).toBeGreaterThan(200);
+    // Store routes are seen in both places they are mounted.
+    expect(ROUTES.filter((r) => r.path.startsWith('/api/seller/')).length).toBeGreaterThan(35);
+    expect(ROUTES.filter((r) => r.path.startsWith('/api/admin/store/')).length).toBeGreaterThan(28);
+    expect(ROUTES.some((r) => r.path === '/api/admin/store/payout-account')).toBe(false);
     // Every admin route except the public console metadata needs a staff capability (or, for the console's own
     // menu and 'needs attention' list, any staff role).
     const openAdmin = ROUTES.filter((r) => r.path.startsWith('/api/admin') && !r.guard?.staff && r.guard !== 'anyStaff' && r.path !== '/api/admin/meta');

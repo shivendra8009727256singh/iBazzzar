@@ -7,7 +7,7 @@ export type Product = {
   variantId: string; variantLabel: string; image: string; images: string[]; pricePaise: number; listPricePaise: number; mrpPaise: number;
   promotion: { id: string; name: string; discountBps: number; endsAt: string } | null; stock: number; moq: number; bulkPackUnits: number;
   wholesaleEnabled: boolean; tiers: { minQty: number; pricePaise: number }[]; codAllowed: boolean; returnable: boolean; taxRateBps: number;
-  hsnCode: string | null; sellerId: string; sellerName: string; sellerSlug: string; demo: boolean;
+  hsnCode: string | null; sellerId: string; sellerName: string; sellerSlug: string; sellerOfficial?: boolean; demo: boolean;
   rating?: Rating | null; offerCount?: number; variantCount?: number;
 };
 

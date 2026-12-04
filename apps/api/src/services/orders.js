@@ -12,6 +12,7 @@ import { shortRef } from '../lib/http.js';
 import * as inventory from './inventory.js';
 import { getSetting, commissionRateFor } from './settings.js';
 import { couponUsesBy } from './pricing.js';
+import { isPlatformStore } from './products.js';
 
 const CONFIRMED_PAYMENTS = ['PAID', 'DEMO_SIMULATED', 'COD_PENDING', 'COD_COLLECTED', 'ON_TERMS', 'REFUNDED', 'PARTIALLY_REFUNDED'];
 export const isPaidOnline = (o) => ['PAID', 'DEMO_SIMULATED', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(o.paymentStatus);
@@ -57,6 +58,8 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
   });
 
   const lineRecords = [];
+  // Purchase cost of each line, kept on the order for the own store's profit report (other stores leave it empty).
+  const costs = new Map((await tx.sellerListing.findMany({ where: { id: { in: q.lines.map((l) => l.listingId) }, costPaise: { not: null } }, select: { id: true, costPaise: true } })).map((r) => [r.id, r.costPaise]));
   for (const g of q.groups) {
     const own = q.lines.filter((l) => l.storeId === g.storeId);
     const maxDays = g.estimate?.maxDays;
@@ -74,7 +77,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
         data: {
           orderId: order.id, sellerOrderId: so.id, listingId: l.listingId, catalogProductId: l.catalogProductId,
           name: l.name, variantLabel: l.variantLabel, sku: l.sku, hsnCode: l.hsnCode, image: l.image,
-          quantity: l.quantity, unitPaise: l.unitPaise, mrpPaise: l.mrpPaise, lineTotalPaise: l.lineTotalPaise,
+          quantity: l.quantity, unitPaise: l.unitPaise, unitCostPaise: costs.get(l.listingId) ?? null, mrpPaise: l.mrpPaise, lineTotalPaise: l.lineTotalPaise,
           discountPaise: l.discountPaise, taxRateBps: l.taxRateBps, taxablePaise: l.taxablePaise,
           cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise, totalPaise: l.totalPaise,
         },
@@ -293,6 +296,8 @@ async function markDelivered(tx, sellerOrderId, { actorId }) {
  * minus commission on goods. Demo-simulated payments are flagged so they never count as real money.
  */
 async function recordEarnings(tx, so) {
+  // IBazzzar's own store: the sale is the company's own revenue, not money owed to a seller — no ledger, no payout.
+  if (await isPlatformStore(tx, so.storeId)) return;
   const order = await tx.order.findUnique({ where: { id: so.orderId } });
   const demo = order.paymentStatus === 'DEMO_SIMULATED' || order.demo;
   const goods = so.items.reduce((s, i) => s + toPaise(i.lineTotalPaise), 0);

@@ -49,12 +49,26 @@ function parcelView(so) {
 }
 const parcelInclude = { order: true, items: true, invoice: true, shipments: { include: { events: { orderBy: { occurredAt: 'asc' } } } } };
 
-export function registerSeller(app, { prisma, storage, shipping, config, limits }) {
-  const seller = requireSeller();
-  const owner = requireSeller({ owner: true });
+/** Seller hub: the routes under /api/seller, for the people who own or staff a store. */
+export function registerSeller(app, ctx) {
+  mountStoreRoutes(app, ctx, { base: '/api/seller', seller: requireSeller(), owner: requireSeller({ owner: true }), anyStatus: requireSeller({ approved: false }), platform: false });
+}
+
+/**
+ * IBazzzar's own store, run from the console: the same routes under /api/admin/store. `ownStore` checks the staff
+ * capability and loads the platform store, so every handler below works on it unchanged. Routes about bank accounts,
+ * payouts, store staff and leaving a team don't apply to it.
+ */
+export function registerOwnStoreRoutes(app, ctx, ownStore) {
+  mountStoreRoutes(app, ctx, { base: '/api/admin/store', seller: ownStore, owner: ownStore, anyStatus: ownStore, platform: true });
+}
+
+function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, anyStatus, platform }) {
+  // Seller-only routes answer "not found" on the own store.
+  const sellerOnly = (_req, _res, next) => next(platform ? new DomainError('Not available for IBazzzar’s own store', 404) : undefined);
 
   // ───────────── Dashboard ─────────────
-  app.get('/api/seller/overview', requireSeller({ approved: false }), async (req, res) => {
+  app.get(`${base}/overview`, anyStatus, async (req, res) => {
     const storeId = req.storeId;
     const store = await prisma.sellerStore.findUnique({ where: { id: storeId }, include: { primaryCategory: true, payoutAccount: true } });
     if (store.status !== 'APPROVED') return res.json({ store: storeView(store, req.sellerRole), pending: true });
@@ -87,7 +101,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     res.json({
       store: storeView(store, req.sellerRole),
       queues: { toPack, toShip, returns, rfqs, posToConfirm, lowStock: lowStock[0].n },
-      metrics: { revenue30dPaise: m(sales._sum.totalPaise ?? 0), orders30d: sales._count._all, rating: ratingRow[0].count ? { average: Math.round(ratingRow[0].average * 10) / 10, count: ratingRow[0].count } : null, payablePaise: req.sellerRole === 'OWNER' ? m(balance._sum.amountPaise ?? 0) : null },
+      metrics: { revenue30dPaise: m(sales._sum.totalPaise ?? 0), orders30d: sales._count._all, rating: ratingRow[0].count ? { average: Math.round(ratingRow[0].average * 10) / 10, count: ratingRow[0].count } : null, payablePaise: !platform && req.sellerRole === 'OWNER' ? m(balance._sum.amountPaise ?? 0) : null },
       series: days,
       topProducts: top.map((t) => ({ name: t.name, units: t.units, revenuePaise: Number(t.revenue) })),
     });
@@ -102,7 +116,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     };
   }
 
-  app.patch('/api/seller/store', owner, async (req, res) => {
+  app.patch(`${base}/store`, sellerOnly, owner, async (req, res) => {
     const input = z.object({
       description: z.string().trim().min(20).max(1000), contactPhone: z.string().regex(/^[6-9]\d{9}$/), codEnabled: z.boolean(),
       handlingDays: z.number().int().min(0).max(10), pickupAddress: postalAddressSchema,
@@ -120,7 +134,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     res.json({ store: storeView(store, req.sellerRole) });
   });
 
-  app.put('/api/seller/payout-account', owner, async (req, res) => {
+  app.put(`${base}/payout-account`, sellerOnly, owner, async (req, res) => {
     const input = payoutAccountSchema.parse(req.body);
     const data = { accountHolder: input.accountHolder, accountNumberEnc: encrypt(input.accountNumber, config.encryptionKey), accountLast4: input.accountNumber.slice(-4), ifsc: input.ifsc, bankName: input.bankName ?? null, verified: false };
     await prisma.sellerPayoutAccount.upsert({ where: { storeId: req.storeId }, create: { storeId: req.storeId, ...data }, update: data });
@@ -129,7 +143,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
   });
 
   // ───────────── Media ─────────────
-  app.post('/api/seller/media', seller, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }), async (req, res) => {
+  app.post(`${base}/media`, seller, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: MAX_IMAGE_BYTES }), async (req, res) => {
     if (await prisma.mediaAsset.count({ where: { storeId: req.storeId } }) >= 1000) throw new DomainError('Your media library is full (1,000 images). Remove unused photos first.', 409);
     const image = await processImage(req.body);
     const stored = await storage.put(image.data, image.mime);
@@ -137,13 +151,13 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     await audit(prisma, { actorId: req.user.id, action: 'media.uploaded', entityType: 'media', entityId: asset.id });
     res.status(201).json({ media: { id: asset.id, url: asset.url, width: asset.width, height: asset.height } });
   });
-  app.get('/api/seller/media', seller, async (req, res) => {
+  app.get(`${base}/media`, seller, async (req, res) => {
     const media = await prisma.mediaAsset.findMany({ where: { storeId: req.storeId }, orderBy: { createdAt: 'desc' }, take: 200 });
     res.json({ media: media.map((a) => ({ id: a.id, url: a.url, width: a.width, height: a.height, createdAt: a.createdAt })) });
   });
 
   // ───────────── Products ─────────────
-  app.get('/api/seller/products', seller, async (req, res) => {
+  app.get(`${base}/products`, seller, async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
     const where = {
       storeId: req.storeId,
@@ -152,41 +166,41 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     };
     const listings = await loadListingsWhere(prisma, where);
     listings.sort((a, b) => a.name.localeCompare(b.name) || a.variantLabel.localeCompare(b.variantLabel));
-    const moderation = await prisma.sellerListing.findMany({ where: { id: { in: listings.map((l) => l.id) } }, select: { id: true, moderationNote: true, variant: { select: { product: { select: { status: true, createdByStoreId: true } } } } } });
+    const moderation = await prisma.sellerListing.findMany({ where: { id: { in: listings.map((l) => l.id) } }, select: { id: true, moderationNote: true, costPaise: true, variant: { select: { product: { select: { status: true, createdByStoreId: true } } } } } });
     const notes = new Map(moderation.map((x) => [x.id, x]));
     res.json({
-      listings: listings.map((l) => ({ ...sellerListingView(l), moderationNote: notes.get(l.id)?.moderationNote ?? null, productStatus: notes.get(l.id)?.variant.product.status, ownsProduct: notes.get(l.id)?.variant.product.createdByStoreId === req.storeId })),
+      listings: listings.map((l) => ({ ...sellerListingView(l), moderationNote: notes.get(l.id)?.moderationNote ?? null, costPaise: notes.get(l.id)?.costPaise == null ? null : m(notes.get(l.id).costPaise), productStatus: notes.get(l.id)?.variant.product.status, ownsProduct: notes.get(l.id)?.variant.product.createdByStoreId === req.storeId })),
       lowStockThreshold: (await getSetting(prisma, 'platform')).lowStockThreshold,
     });
   });
 
-  app.post('/api/seller/products', seller, async (req, res) => {
+  app.post(`${base}/products`, seller, async (req, res) => {
     const input = productCreateSchema.parse(req.body);
     const out = await transaction(prisma, (tx) => products.createProduct(tx, { storeId: req.storeId, actorId: req.user.id, input }));
     res.status(201).json({ productId: out.product.id, listingId: out.listing.id, status: 'PENDING' });
   });
-  app.post('/api/seller/variants', seller, async (req, res) => {
+  app.post(`${base}/variants`, seller, async (req, res) => {
     const input = variantCreateSchema.parse(req.body);
     const out = await transaction(prisma, (tx) => products.createVariant(tx, { storeId: req.storeId, actorId: req.user.id, input }));
     res.status(201).json({ variantId: out.variant.id, listingId: out.listing.id, status: 'PENDING' });
   });
-  app.post('/api/seller/offers', seller, async (req, res) => {
+  app.post(`${base}/offers`, seller, async (req, res) => {
     const input = offerCreateSchema.parse(req.body);
     const listing = await transaction(prisma, (tx) => products.createOffer(tx, { storeId: req.storeId, actorId: req.user.id, input }));
     res.status(201).json({ listingId: listing.id, status: listing.status });
   });
-  app.patch('/api/seller/listings/:id', seller, async (req, res) => {
+  app.patch(`${base}/listings/:id`, seller, async (req, res) => {
     const input = listingUpdateSchema.parse(req.body);
     await transaction(prisma, (tx) => products.updateListing(tx, { storeId: req.storeId, actorId: req.user.id, listingId: uuid.parse(req.params.id), input }));
     const [listing] = await loadListingsWhere(prisma, { id: req.params.id });
     res.json({ listing: sellerListingView(listing) });
   });
-  app.patch('/api/seller/products/:id', seller, async (req, res) => {
+  app.patch(`${base}/products/:id`, seller, async (req, res) => {
     const input = productContentUpdateSchema.parse(req.body);
     await transaction(prisma, (tx) => products.updateContent(tx, { storeId: req.storeId, actorId: req.user.id, productId: uuid.parse(req.params.id), input }));
     res.json({ ok: true, status: 'PENDING' });
   });
-  app.post('/api/seller/listings/:id/stock', seller, async (req, res) => {
+  app.post(`${base}/listings/:id/stock`, seller, async (req, res) => {
     const input = stockAdjustSchema.parse(req.body);
     const id = uuid.parse(req.params.id);
     const out = await transaction(prisma, async (tx) => {
@@ -196,14 +210,14 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     });
     res.json({ stock: { onHand: out.onHand, reserved: out.reserved, available: out.onHand - out.reserved } });
   });
-  app.get('/api/seller/listings/:id/movements', seller, async (req, res) => {
+  app.get(`${base}/listings/:id/movements`, seller, async (req, res) => {
     const id = uuid.parse(req.params.id);
     const l = await prisma.sellerListing.findUnique({ where: { id }, select: { storeId: true } });
     if (!l || l.storeId !== req.storeId) throw new DomainError('Listing not found', 404);
     res.json({ movements: await prisma.stockMovement.findMany({ where: { listingId: id }, orderBy: { createdAt: 'desc' }, take: 100 }) });
   });
   // Catalogue lookup so a seller can offer an existing product instead of creating a duplicate page.
-  app.get('/api/seller/catalog-search', seller, async (req, res) => {
+  app.get(`${base}/catalog-search`, seller, async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
     if (q.length < 2) return res.json({ variants: [] });
     const variants = await prisma.productVariant.findMany({
@@ -215,7 +229,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
   });
 
   // ───────────── Orders and fulfilment ─────────────
-  app.get('/api/seller/orders', seller, async (req, res) => {
+  app.get(`${base}/orders`, seller, async (req, res) => {
     const paging = pageParams(req.query, { size: 20 });
     const status = req.query.status ? String(req.query.status) : null;
     const where = { storeId: req.storeId, order: { status: { notIn: ['AWAITING_PAYMENT'] } }, ...(status ? { status } : {}) };
@@ -225,7 +239,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     ]);
     res.json({ orders: rows.map(parcelView), total, page: paging.page, pages: Math.max(1, Math.ceil(total / paging.take)) });
   });
-  app.get('/api/seller/orders/:id', seller, async (req, res) => {
+  app.get(`${base}/orders/:id`, seller, async (req, res) => {
     const so = await prisma.sellerOrder.findUnique({ where: { id: uuid.parse(req.params.id) }, include: parcelInclude });
     if (!so || so.storeId !== req.storeId || so.order.status === 'AWAITING_PAYMENT') throw new DomainError('Order not found', 404);
     res.json({ order: parcelView(so) });
@@ -237,22 +251,22 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     const so = await prisma.sellerOrder.findUnique({ where: { id }, include: parcelInclude });
     res.json({ order: parcelView(so) });
   };
-  app.post('/api/seller/orders/:id/pack', seller, fulfil((tx, id, req) => orders.markPacked(tx, id, { storeId: req.storeId, actorId: req.user.id })));
-  app.post('/api/seller/orders/:id/ship', seller, fulfil(async (tx, id, req) => {
+  app.post(`${base}/orders/:id/pack`, seller, fulfil((tx, id, req) => orders.markPacked(tx, id, { storeId: req.storeId, actorId: req.user.id })));
+  app.post(`${base}/orders/:id/ship`, seller, fulfil(async (tx, id, req) => {
     const input = shipmentSchema.parse(req.body);
     const booking = await shipping.createShipment(input);
     return orders.ship(tx, id, { storeId: req.storeId, actorId: req.user.id, booking });
   }));
-  app.post('/api/seller/orders/:id/cancel', seller, fulfil((tx, id, req) => {
+  app.post(`${base}/orders/:id/cancel`, seller, fulfil((tx, id, req) => {
     const { reason } = z.object({ reason: z.string().trim().min(5, 'Please tell the customer why (at least 5 characters)').max(300) }).parse(req.body);
     return orders.sellerCancel(tx, id, { storeId: req.storeId, actorId: req.user.id, reason });
   }));
-  app.post('/api/seller/shipments/:id/events', seller, async (req, res) => {
+  app.post(`${base}/shipments/:id/events`, seller, async (req, res) => {
     const input = trackingUpdateSchema.parse(req.body);
     const shipment = await transaction(prisma, (tx) => orders.addTrackingEvent(tx, uuid.parse(req.params.id), { storeId: req.storeId, actorId: req.user.id, ...input, source: 'SELLER', flow: shipmentFlow }));
     res.json({ shipment });
   });
-  app.get('/api/seller/orders/:id/invoice', seller, async (req, res) => {
+  app.get(`${base}/orders/:id/invoice`, seller, async (req, res) => {
     const so = await prisma.sellerOrder.findUnique({ where: { id: uuid.parse(req.params.id) }, select: { storeId: true, orderId: true } });
     if (!so || so.storeId !== req.storeId) throw new DomainError('Order not found', 404);
     const order = await prisma.order.findUnique({ where: { id: so.orderId }, include: orderDetailInclude });
@@ -260,7 +274,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
   });
 
   // ───────────── Returns ─────────────
-  app.get('/api/seller/returns', seller, async (req, res) => {
+  app.get(`${base}/returns`, seller, async (req, res) => {
     const rows = await prisma.returnRequest.findMany({
       where: { sellerOrder: { storeId: req.storeId }, ...(req.query.status ? { status: String(req.query.status) } : {}) },
       orderBy: { createdAt: 'desc' }, take: 100,
@@ -268,20 +282,20 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     });
     res.json({ returns: rows.map((r) => ({ id: r.id, orderId: r.orderId, orderNumber: r.order.number, parcelId: r.sellerOrderId, status: r.status, reason: r.reason, note: r.note, refundPaise: m(r.refundPaise), createdAt: r.createdAt, items: r.items.map((i) => ({ name: i.orderItem.name, variantLabel: i.orderItem.variantLabel, image: i.orderItem.image, quantity: i.quantity })) })) });
   });
-  app.post('/api/seller/returns/:id/decision', seller, async (req, res) => {
+  app.post(`${base}/returns/:id/decision`, seller, async (req, res) => {
     const input = decisionSchema.parse(req.body);
     if (input.decision === 'REJECTED' && !input.note) throw new DomainError('Please tell the customer why the return was declined', 400, { note: 'Please give a reason' });
     await transaction(prisma, (tx) => orders.decideReturn(tx, uuid.parse(req.params.id), { storeId: req.storeId, actorId: req.user.id, ...input }));
     res.json({ ok: true });
   });
-  app.post('/api/seller/returns/:id/receive', seller, async (req, res) => {
+  app.post(`${base}/returns/:id/receive`, seller, async (req, res) => {
     const { restock } = z.object({ restock: z.boolean().default(true) }).parse(req.body ?? {});
     await transaction(prisma, (tx) => orders.receiveReturn(tx, uuid.parse(req.params.id), { storeId: req.storeId, actorId: req.user.id, restockItems: restock }));
     res.json({ ok: true });
   });
 
   // ───────────── B2B ─────────────
-  app.get('/api/seller/rfqs', seller, async (req, res) => {
+  app.get(`${base}/rfqs`, seller, async (req, res) => {
     const rows = await prisma.quotationRequest.findMany({
       where: { storeId: req.storeId }, orderBy: { createdAt: 'desc' }, take: 100,
       include: {
@@ -293,46 +307,46 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
       requests: rows.map((r) => ({
         rfqId: r.rfqId, number: r.rfq.number, title: r.rfq.title, status: r.rfq.status, notes: r.rfq.notes, deliveryPincode: r.rfq.deliveryPincode, neededBy: r.rfq.neededBy, createdAt: r.createdAt,
         buyer: r.rfq.organization.tradeName || r.rfq.organization.legalName, buyerGstin: r.rfq.organization.gstin,
-        items: r.rfq.items, attachments: r.rfq.attachments.map((a) => ({ name: a.name, url: `/api/seller/rfqs/${r.rfqId}/attachments/${a.mediaAssetId}` })),
+        items: r.rfq.items, attachments: r.rfq.attachments.map((a) => ({ name: a.name, url: `${base}/rfqs/${r.rfqId}/attachments/${a.mediaAssetId}` })),
         quotation: r.quotation ? { id: r.quotation.id, status: r.quotation.status, revisions: r.quotation.revisions.map((v) => ({ revision: v.revision, totalPaise: m(v.totalPaise), validUntil: v.validUntil, paymentTerms: v.paymentTerms, deliveryDays: v.deliveryDays, terms: v.terms, createdAt: v.createdAt, items: v.items.map((i) => ({ rfqItemId: i.rfqItemId, listingId: i.listingId, quantity: i.quantity, unitPaise: m(i.unitPaise) })) })) } : null,
         messages: r.rfq.messages.map((msg) => ({ id: msg.id, side: msg.authorSide, body: msg.body, at: msg.createdAt })),
       })),
     });
   });
   /** An attachment of a request this store was asked to quote for. Other stores can't open it. */
-  app.get('/api/seller/rfqs/:id/attachments/:assetId', seller, async (req, res) => {
+  app.get(`${base}/rfqs/:id/attachments/:assetId`, seller, async (req, res) => {
     const rfqId = uuid.parse(req.params.id);
     const assetId = uuid.parse(req.params.assetId);
     const invited = await prisma.quotationRequest.findUnique({ where: { rfqId_storeId: { rfqId, storeId: req.storeId } }, select: { id: true } });
     if (!invited || !await prisma.rfqAttachment.findFirst({ where: { rfqId, mediaAssetId: assetId } })) throw new DomainError('File not found', 404);
     await sendPrivateFile(res, storage, await prisma.mediaAsset.findUnique({ where: { id: assetId } }));
   });
-  app.post('/api/seller/rfqs/:id/quotes', seller, async (req, res) => {
+  app.post(`${base}/rfqs/:id/quotes`, seller, async (req, res) => {
     const input = quoteSchema.parse(req.body);
     const out = await transaction(prisma, (tx) => b2b.submitQuote(tx, { storeId: req.storeId, user: req.user, rfqId: uuid.parse(req.params.id), input }));
     res.status(201).json({ quotationId: out.quotation.id, revision: out.revision.revision });
   });
-  app.post('/api/seller/rfqs/:id/messages', seller, async (req, res) => {
+  app.post(`${base}/rfqs/:id/messages`, seller, async (req, res) => {
     const { body } = messageSchema.parse(req.body);
     const msg = await transaction(prisma, (tx) => b2b.postMessage(tx, { rfqId: uuid.parse(req.params.id), storeId: req.storeId, author: req.user, side: 'SELLER', body }));
     res.status(201).json({ message: { id: msg.id, side: msg.authorSide, body: msg.body, at: msg.createdAt } });
   });
-  app.get('/api/seller/purchase-orders', seller, async (req, res) => {
+  app.get(`${base}/purchase-orders`, seller, async (req, res) => {
     const rows = await prisma.purchaseOrder.findMany({ where: { storeId: req.storeId, status: { not: 'PENDING_APPROVAL' } }, orderBy: { createdAt: 'desc' }, take: 100, include: { history: { orderBy: { createdAt: 'asc' } }, order: true } });
     res.json({ purchaseOrders: rows.map((p) => ({ ...poView(p), order: p.order ? { number: p.order.number, status: p.order.status } : null })) });
   });
-  app.get('/api/seller/purchase-orders/:id', seller, async (req, res) => {
+  app.get(`${base}/purchase-orders/:id`, seller, async (req, res) => {
     const po = await prisma.purchaseOrder.findUnique({ where: { id: uuid.parse(req.params.id) } });
     if (!po || po.storeId !== req.storeId || po.status === 'PENDING_APPROVAL') throw new DomainError('Purchase order not found', 404);
     res.json({ document: await purchaseOrderDocument(prisma, po) });
   });
-  app.post('/api/seller/purchase-orders/:id/confirm', seller, async (req, res) => {
+  app.post(`${base}/purchase-orders/:id/confirm`, seller, async (req, res) => {
     const po = await transaction(prisma, (tx) => b2b.sellerConfirmPo(tx, { storeId: req.storeId, user: req.user, poId: uuid.parse(req.params.id) }));
     res.json({ purchaseOrder: poView(po) });
   });
 
   // ───────────── Money ─────────────
-  app.get('/api/seller/settlements', owner, async (req, res) => {
+  app.get(`${base}/settlements`, sellerOnly, owner, async (req, res) => {
     const paging = pageParams(req.query, { size: 50, max: 200 });
     const [entries, total, sums, payouts, settings] = await Promise.all([
       prisma.settlementEntry.findMany({ where: { storeId: req.storeId }, orderBy: { createdAt: 'desc' }, skip: paging.skip, take: paging.take }),
@@ -355,7 +369,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     });
   });
 
-  app.get('/api/seller/reviews', seller, async (req, res) => {
+  app.get(`${base}/reviews`, seller, async (req, res) => {
     const rows = await prisma.$queryRaw`SELECT r.id, r.rating, r.title, r.body, r.images, r."helpfulCount", r."authorName", r."createdAt", cp.name AS product
       FROM reviews r JOIN order_items oi ON oi.id = r."orderItemId" JOIN seller_orders so ON so.id = oi."sellerOrderId" JOIN catalog_products cp ON cp.id = r."catalogProductId"
       WHERE so."storeId" = ${req.storeId}::uuid ORDER BY r."createdAt" DESC LIMIT 100`;
@@ -363,7 +377,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
   });
 
   // ───────────── Team ─────────────
-  app.get('/api/seller/staff', owner, async (req, res) => {
+  app.get(`${base}/staff`, sellerOnly, owner, async (req, res) => {
     const [rows, pending] = await Promise.all([
       prisma.sellerMember.findMany({ where: { storeId: req.storeId }, include: { user: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } }),
       invitations.pendingForTeam(prisma, { storeId: req.storeId }),
@@ -375,17 +389,17 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
   });
   // Staff join by accepting an invitation (services/invitations.js); the reply doesn't reveal whether the address has an
   // account. Only approved stores reach this route.
-  app.post('/api/seller/staff', owner, limits.write, async (req, res) => {
+  app.post(`${base}/staff`, sellerOnly, owner, limits.write, async (req, res) => {
     const { email } = z.object({ email: z.email().toLowerCase() }).parse(req.body);
     const invitation = await transaction(prisma, (tx) => invitations.invite(tx, { storeId: req.storeId, email, role: 'STAFF', inviter: req.user }));
     res.status(201).json({ invitation: invitations.invitationView(invitation) });
   });
-  app.delete('/api/seller/invitations/:id', owner, async (req, res) => {
+  app.delete(`${base}/invitations/:id`, sellerOnly, owner, async (req, res) => {
     await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actorId: req.user.id }));
     res.json({ ok: true });
   });
   /** A staff member leaves the store they're working in. The owner can't leave their own store. */
-  app.post('/api/seller/leave', requireSeller({ approved: false }), async (req, res) => {
+  app.post(`${base}/leave`, sellerOnly, anyStatus, async (req, res) => {
     if (req.sellerRole === 'OWNER') throw new DomainError('The owner can’t leave the store', 409);
     await transaction(prisma, async (tx) => {
       await tx.sellerMember.delete({ where: { storeId_userId: { storeId: req.storeId, userId: req.user.id } } });
@@ -394,7 +408,7 @@ export function registerSeller(app, { prisma, storage, shipping, config, limits 
     });
     res.json({ ok: true });
   });
-  app.delete('/api/seller/staff/:userId', owner, async (req, res) => {
+  app.delete(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
     const userId = uuid.parse(req.params.userId);
     const { count } = await prisma.sellerMember.deleteMany({ where: { storeId: req.storeId, userId, role: 'STAFF' } });
     if (!count) throw new DomainError('Staff member not found', 404);

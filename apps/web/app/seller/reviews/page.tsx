@@ -5,9 +5,11 @@ import { Star } from 'lucide-react';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { Empty, PageHeader, Spinner, Stars } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 export default function SellerReviewsPage() {
-  const { data } = useQuery({ queryKey: ['seller-reviews'], queryFn: () => api<{ reviews: { id: string; rating: number; title: string; body: string; images: string[]; helpfulCount: number; authorName: string; createdAt: string; product: string }[] }>('/seller/reviews') });
+  const b = useStoreBase();
+  const { data } = useQuery({ queryKey: [b, 'seller-reviews'], queryFn: () => api<{ reviews: { id: string; rating: number; title: string; body: string; images: string[]; helpfulCount: number; authorName: string; createdAt: string; product: string }[] }>(`${b}/reviews`) });
   if (!data) return <Spinner />;
   return (
     <>

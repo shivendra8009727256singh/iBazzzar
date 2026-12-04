@@ -1,3 +1,4 @@
+import { staffWith } from '../services/permissions.js';
 /** Appends an audit entry. Pass the transaction client so the entry commits or rolls back with the change it records. */
 export function audit(db, { actorId = null, action, entityType, entityId, metadata = {}, ip = null }) {
   return db.auditLog.create({ data: { actorId, action, entityType, entityId: String(entityId), metadata, ip } });
@@ -9,8 +10,17 @@ export function notify(db, userId, { title, body, link = null }) {
   return db.notification.create({ data: { userId, title, body, link } });
 }
 
-/** Notifies every owner of a seller store. */
+/**
+ * Notifies every owner of a seller store. IBazzzar's own store has no seller owners: its notices go to the staff who run
+ * it (the store.manage capability), linking into the console instead of the seller hub.
+ */
 export async function notifyStoreOwners(db, storeId, message) {
+  const store = await db.sellerStore.findUnique({ where: { id: storeId }, select: { platformStore: true } });
+  if (store?.platformStore) {
+    const link = message.link?.startsWith('/seller') ? '/admin/store' + message.link.slice('/seller'.length) : message.link;
+    for (const userId of await staffWith(db, 'store.manage')) await notify(db, userId, { ...message, link });
+    return;
+  }
   const owners = await db.sellerMember.findMany({ where: { storeId, role: 'OWNER' }, select: { userId: true } });
   for (const { userId } of owners) await notify(db, userId, message);
 }

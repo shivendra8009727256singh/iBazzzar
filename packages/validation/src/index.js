@@ -106,6 +106,21 @@ export const sellerProfileSchema = z.object({
   acceptSellerTerms: z.literal(true, { message: 'Please accept the seller agreement to continue' }),
 }).superRefine(taxRules);
 
+/** IBazzzar's own store (run from the console). Every field can be changed later; GST rules are the same as for sellers. */
+export const ownStoreSchema = z.object({
+  name: z.string({ message: 'Please enter a store name' }).trim().min(2, 'Store name needs at least 2 characters').max(80),
+  description: z.string().trim().min(20, 'Please describe the store in at least 20 characters').max(1000),
+  legalName: z.string({ message: 'Please enter the company’s legal name' }).trim().min(3, 'Please enter the full legal name').max(150),
+  ...taxIdentity,
+  contactPhone: mobileSchema,
+  pickupAddress: postalAddressSchema,
+  warehouseName: z.string({ message: 'Please name the warehouse' }).trim().min(2, 'Warehouse name needs at least 2 characters').max(80),
+  primaryCategory: z.string().trim().min(2).max(60),
+  codEnabled: z.boolean(),
+  handlingDays: z.number().int().min(0).max(10),
+  open: z.boolean(),
+}).superRefine(taxRules);
+
 const accountBase = {
   name: z.string({ message: 'Please enter your full name' }).trim().min(2, 'Please enter your full name').max(100),
   email: z.email({ message: 'Please enter a valid email address, like name@example.com' }).toLowerCase().max(254),
@@ -167,6 +182,8 @@ const listingFields = {
   sku: z.string().trim().regex(/^[A-Za-z0-9._-]{2,40}$/, 'SKUs use 2–40 letters, digits, dots, dashes or underscores'),
   pricePaise: z.number().int().min(100, 'Price must be at least ₹1').max(100_000_000),
   mrpPaise: z.number().int().min(100).max(100_000_000),
+  // What one unit costs to buy (for the own store's profit report). Optional; null clears it.
+  costPaise: z.number().int().min(0).max(100_000_000).nullable().optional(),
   stock: z.number().int().min(0).max(1_000_000),
   moq: z.number().int().min(1).max(100000).default(1),
   bulkPackUnits: z.number().int().min(1).max(10000).default(1),
@@ -213,7 +230,7 @@ export const variantCreateSchema = z.object({
 export const offerCreateSchema = z.object({ variantId: uuid, ...listingFields }).superRefine(listingRules);
 
 export const listingUpdateSchema = z.object({
-  pricePaise: listingFields.pricePaise, mrpPaise: listingFields.mrpPaise, moq: z.number().int().min(1).max(100000),
+  pricePaise: listingFields.pricePaise, mrpPaise: listingFields.mrpPaise, costPaise: listingFields.costPaise, moq: z.number().int().min(1).max(100000),
   bulkPackUnits: z.number().int().min(1).max(10000), wholesaleEnabled: z.boolean(), codAllowed: z.boolean(), returnable: z.boolean(),
   tiers: z.array(tierSchema).max(10), paused: z.boolean(),
 }).partial().superRefine(listingRules);

@@ -6,11 +6,13 @@ import { FileCheck2, FileText } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { formatDate, formatMoney, label } from '@/lib/format';
 import { ConfirmButton, Empty, PageHeader, Spinner, StatusBadge } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 type Po = { id: string; number: string; status: string; paymentTerms: string; buyer: { legalName: string; tradeName: string | null; gstin: string | null }; items: { name: string; variantLabel: string; quantity: number; unitPaise: number }[]; totalPaise: number; shippingPaise: number; createdAt: string; order: { number: string; status: string } | null };
 
 export default function SellerPosPage() {
-  const { data, refetch } = useQuery({ queryKey: ['seller-pos'], queryFn: () => api<{ purchaseOrders: Po[] }>('/seller/purchase-orders') });
+  const b = useStoreBase();
+  const { data, refetch } = useQuery({ queryKey: [b, 'seller-pos'], queryFn: () => api<{ purchaseOrders: Po[] }>(`${b}/purchase-orders`) });
   if (!data) return <Spinner />;
   return (
     <>
@@ -25,9 +27,9 @@ export default function SellerPosPage() {
               </div>
               <ul className="mt-3 text-sm grid gap-1">{p.items.map((i, n) => <li key={n} className="flex justify-between"><span>{i.name}{i.variantLabel && i.variantLabel !== 'Standard' ? ` · ${i.variantLabel}` : ''}</span><span>{i.quantity} × {formatMoney(i.unitPaise)}</span></li>)}</ul>
               <div className="mt-4 flex flex-wrap gap-2 items-center">
-                {p.status === 'APPROVED' && <ConfirmButton variant="primary" title={`Confirm ${p.number}?`} body="You commit to supplying these items at the agreed price." confirmLabel="Confirm PO" onConfirm={async () => { await post(`/seller/purchase-orders/${p.id}/confirm`); toast.success('Confirmed'); refetch(); }}>Confirm</ConfirmButton>}
+                {p.status === 'APPROVED' && <ConfirmButton variant="primary" title={`Confirm ${p.number}?`} body="You commit to supplying these items at the agreed price." confirmLabel="Confirm PO" onConfirm={async () => { await post(`${b}/purchase-orders/${p.id}/confirm`); toast.success('Confirmed'); refetch(); }}>Confirm</ConfirmButton>}
                 {p.order && <span className="text-sm text-muted">Ordered as {p.order.number} · {label(p.order.status)}</span>}
-                <Link href={`/seller/purchase-orders/${p.id}`} className="btn btn-ghost btn-sm"><FileText size={15} />PO document (PDF)</Link>
+                <Link href={`${b}/purchase-orders/${p.id}`} className="btn btn-ghost btn-sm"><FileText size={15} />PO document (PDF)</Link>
               </div>
             </article>
           ))}

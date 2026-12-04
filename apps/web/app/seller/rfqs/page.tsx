@@ -6,6 +6,7 @@ import { FileText, Paperclip } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn, formatDate, formatDateTime, formatMoney, label, rupeesToPaise } from '@/lib/format';
 import { Alert, Badge, Button, Empty, Field, Input, Modal, PageHeader, Select, Spinner, StatusBadge, Textarea, useFormErrors } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 type Req = {
   rfqId: string; number: string; title: string; status: string; notes: string; deliveryPincode: string; neededBy: string | null; createdAt: string; buyer: string; buyerGstin: string | null;
@@ -16,6 +17,7 @@ type Req = {
 type MyListing = { id: string; name: string; variantLabel: string; sku: string; catalogProductId: string; pricePaise: number; status: string };
 
 function QuoteForm({ r, listings, onDone }: { r: Req; listings: MyListing[]; onDone: () => void }) {
+  const b = useStoreBase();
   const last = r.quotation?.revisions[0];
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState(r.items.map((i) => {
@@ -30,7 +32,7 @@ function QuoteForm({ r, listings, onDone }: { r: Req; listings: MyListing[]; onD
   const send = async () => {
     setBusy(true); errors.clear();
     try {
-      await post(`/seller/rfqs/${r.rfqId}/quotes`, {
+      await post(`${b}/rfqs/${r.rfqId}/quotes`, {
         items: lines.map((l) => ({ rfqItemId: l.rfqItemId, listingId: l.listingId, quantity: Number(l.quantity), unitPaise: rupeesToPaise(l.unit || 0) })),
         terms: f.terms, deliveryDays: Number(f.days), shippingPaise: rupeesToPaise(f.shipping || 0), paymentTerms: f.paymentTerms,
         validUntil: new Date(Date.now() + Number(f.validDays || 7) * 86_400_000).toISOString(),
@@ -67,20 +69,22 @@ function QuoteForm({ r, listings, onDone }: { r: Req; listings: MyListing[]; onD
 }
 
 function Thread({ r, onSent }: { r: Req; onSent: () => void }) {
+  const b = useStoreBase();
   const [text, setText] = useState('');
   return (
     <div className="mt-3 border-t border-line pt-3">
       <ol className="grid gap-2 max-h-44 overflow-y-auto mb-2">
         {r.messages.map((m) => <li key={m.id} className={cn('rounded-xl px-3 py-2 text-sm max-w-[85%]', m.side === 'SELLER' ? 'ml-auto bg-emerald text-white' : 'bg-cream border border-line')}>{m.body}<span className={cn('block text-[11px]', m.side === 'SELLER' ? 'text-white/70' : 'text-muted')}>{formatDateTime(m.at)}</span></li>)}
       </ol>
-      <div className="flex gap-2"><label className="sr-only" htmlFor={`sm-${r.rfqId}`}>Message the buyer</label><Input id={`sm-${r.rfqId}`} placeholder="Message the buyer" value={text} onChange={(e) => setText(e.target.value)} /><Button size="sm" variant="outline" disabled={text.trim().length < 2} onClick={async () => { try { await post(`/seller/rfqs/${r.rfqId}/messages`, { body: text }); setText(''); onSent(); } catch (e) { toast.error((e as Error).message); } }}>Send</Button></div>
+      <div className="flex gap-2"><label className="sr-only" htmlFor={`sm-${r.rfqId}`}>Message the buyer</label><Input id={`sm-${r.rfqId}`} placeholder="Message the buyer" value={text} onChange={(e) => setText(e.target.value)} /><Button size="sm" variant="outline" disabled={text.trim().length < 2} onClick={async () => { try { await post(`${b}/rfqs/${r.rfqId}/messages`, { body: text }); setText(''); onSent(); } catch (e) { toast.error((e as Error).message); } }}>Send</Button></div>
     </div>
   );
 }
 
 export default function SellerRfqsPage() {
-  const { data, refetch } = useQuery({ queryKey: ['seller-rfqs'], queryFn: () => api<{ requests: Req[] }>('/seller/rfqs') });
-  const { data: mine } = useQuery({ queryKey: ['seller-listings', ''], queryFn: () => api<{ listings: MyListing[] }>('/seller/products') });
+  const b = useStoreBase();
+  const { data, refetch } = useQuery({ queryKey: [b, 'seller-rfqs'], queryFn: () => api<{ requests: Req[] }>(`${b}/rfqs`) });
+  const { data: mine } = useQuery({ queryKey: [b, 'seller-listings', ''], queryFn: () => api<{ listings: MyListing[] }>(`${b}/products`) });
   if (!data) return <Spinner />;
   return (
     <>

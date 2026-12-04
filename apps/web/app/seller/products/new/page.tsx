@@ -11,24 +11,29 @@ import { cn, rupeesToPaise } from '@/lib/format';
 import { Alert, Button, Field, Input, PageHeader, Select, Tabs, Textarea, useFormErrors } from '@/components/ui';
 import { TierEditor } from '@/components/tier-editor';
 import { ImageUploader } from '@/components/image-uploader';
+import { useIsOwnStore, useStoreBase } from '@/components/store-base';
 
 type Mode = 'new' | 'offer' | 'variant';
-type Pricing = { sku: string; price: string; mrp: string; stock: string; moq: string; pack: string; wholesale: boolean; cod: boolean; returnable: boolean; tiers: { min: string; price: string }[] };
+type Pricing = { sku: string; price: string; mrp: string; cost?: string; stock: string; moq: string; pack: string; wholesale: boolean; cod: boolean; returnable: boolean; tiers: { min: string; price: string }[] };
 const emptyPricing: Pricing = { sku: '', price: '', mrp: '', stock: '', moq: '1', pack: '1', wholesale: true, cod: true, returnable: true, tiers: [] };
 const pricingPayload = (p: Pricing) => ({
   sku: p.sku, pricePaise: rupeesToPaise(p.price || 0), mrpPaise: rupeesToPaise(p.mrp || p.price || 0), stock: Number(p.stock || 0), moq: Number(p.moq || 1),
   bulkPackUnits: Number(p.pack || 1), wholesaleEnabled: p.wholesale, codAllowed: p.cod, returnable: p.returnable,
   tiers: p.tiers.filter((t) => t.min && t.price).map((t) => ({ minQty: Number(t.min), pricePaise: rupeesToPaise(t.price) })),
+  // Purchase cost (own store only): powers the profit report.
+  ...(p.cost ? { costPaise: rupeesToPaise(p.cost) } : {}),
 });
 
 function PricingFields({ value: p, onChange, err }: { value: Pricing; onChange: (p: Pricing) => void; err: (k: string) => string | undefined }) {
   const set = (k: keyof Pricing) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...p, [k]: e.target.value });
+  const ownStore = useIsOwnStore();
   return (
     <div className="grid gap-4">
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="SKU" required error={err('sku')} hint="Your own stock code"><Input value={p.sku} onChange={set('sku')} /></Field>
         <Field label="Selling price (₹, incl. GST)" required error={err('pricePaise')}><Input inputMode="decimal" value={p.price} onChange={set('price')} /></Field>
         <Field label="MRP (₹)" required error={err('mrpPaise')}><Input inputMode="decimal" value={p.mrp} onChange={set('mrp')} /></Field>
+        {ownStore && <Field label="Purchase cost (₹ per unit)" error={err('costPaise')} hint="What one unit costs to buy, for the profit report"><Input inputMode="decimal" value={p.cost ?? ''} onChange={set('cost')} /></Field>}
         <Field label="Opening stock" required error={err('stock')}><Input inputMode="numeric" value={p.stock} onChange={set('stock')} /></Field>
         <Field label="Business MOQ" error={err('moq')}><Input inputMode="numeric" value={p.moq} onChange={set('moq')} /></Field>
         <Field label="Sold in packs of" error={err('bulkPackUnits')}><Input inputMode="numeric" value={p.pack} onChange={set('pack')} /></Field>
@@ -44,15 +49,18 @@ function PricingFields({ value: p, onChange, err }: { value: Pricing; onChange: 
 
 /** Up to 4 product photos, like marketplace apps: a clear cover first, then back, side and a close-up. */
 function Photos({ images, onChange }: { images: string[]; onChange: (i: string[]) => void }) {
+  const b = useStoreBase();
   return (
-    <ImageUploader value={images} onChange={onChange} max={4} uploadPath="/seller/media" label="Product photos" required
+    <ImageUploader value={images} onChange={onChange} max={4} uploadPath={`${b}/media`} label="Product photos" required
       slots={['Front (cover)', 'Back', 'Side', 'Close-up / detail']}
       hint={<>Add up to <strong>4</strong> of your own photos. The first is the cover shown in search: product only, plain light background, filling most of the frame. At least 300 × 300 px (1000 × 1000 px looks best), up to 5 MB each, JPEG, PNG or WebP. We remove hidden data and convert to WebP.</>} />
   );
 }
 
 function NewProduct() {
+  const b = useStoreBase();
   const router = useRouter();
+  const ownStore = useIsOwnStore();
   const variantOf = useSearchParams().get('variantOf');
   const [mode, setMode] = useState<Mode>(variantOf ? 'variant' : 'new');
   const [images, setImages] = useState<string[]>([]);
@@ -63,23 +71,24 @@ function NewProduct() {
   const [variantId, setVariantId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const errors = useFormErrors();
-  const { data: cats } = useQuery({ queryKey: ['categories'], queryFn: () => api<{ categories: Category[] }>('/categories').then((r) => r.categories) });
-  const { data: found } = useQuery({ queryKey: ['catalog-search', offerQ], queryFn: () => api<{ variants: { id: string; label: string; productName: string; brand: string; image: string | null; alreadyListed: boolean }[] }>(`/seller/catalog-search?q=${encodeURIComponent(offerQ)}`), enabled: mode === 'offer' && offerQ.trim().length >= 2 });
+  const { data: cats } = useQuery({ queryKey: [b, 'categories'], queryFn: () => api<{ categories: Category[] }>('/categories').then((r) => r.categories) });
+  const { data: found } = useQuery({ queryKey: [b, 'catalog-search', offerQ], queryFn: () => api<{ variants: { id: string; label: string; productName: string; brand: string; image: string | null; alreadyListed: boolean }[] }>(`${b}/catalog-search?q=${encodeURIComponent(offerQ)}`), enabled: mode === 'offer' && offerQ.trim().length >= 2 });
   const attributes = Object.fromEntries(specs.filter((s) => s.k.trim() && s.v.trim()).map((s) => [s.k.trim(), s.v.trim()]));
 
   const submit = async () => {
     setBusy(true); errors.clear();
     try {
       if (mode === 'new') {
-        await post('/seller/products', { name: info.name, brand: info.brand, category: info.category, description: info.description, highlights: info.highlights.split('\n').map((h) => h.trim()).filter(Boolean), ...(info.hsnCode ? { hsnCode: info.hsnCode } : {}), images, attributes, variantLabel: info.variantLabel || 'Standard', weightGrams: Number(info.weight || 500), ...pricingPayload(pricing) });
+        await post(`${b}/products`, { name: info.name, brand: info.brand, category: info.category, description: info.description, highlights: info.highlights.split('\n').map((h) => h.trim()).filter(Boolean), ...(info.hsnCode ? { hsnCode: info.hsnCode } : {}), images, attributes, variantLabel: info.variantLabel || 'Standard', weightGrams: Number(info.weight || 500), ...pricingPayload(pricing) });
       } else if (mode === 'variant') {
-        await post('/seller/variants', { catalogProductId: variantOf, variantLabel: info.variantLabel, weightGrams: Number(info.weight || 500), attributes, ...pricingPayload(pricing) });
+        await post(`${b}/variants`, { catalogProductId: variantOf, variantLabel: info.variantLabel, weightGrams: Number(info.weight || 500), attributes, ...pricingPayload(pricing) });
       } else {
         if (!variantId) throw new Error('Choose the catalogue product you want to sell');
-        await post('/seller/offers', { variantId, ...pricingPayload(pricing) });
+        await post(`${b}/offers`, { variantId, ...pricingPayload(pricing) });
       }
-      toast.success('Submitted for review. We’ll notify you when it’s live.');
-      router.push('/seller/products?tab=PENDING');
+      // IBazzzar's own store publishes straight away; sellers wait for review.
+      if (ownStore) { toast.success('Published — it’s live on the site now.'); router.push(`${b}/products`); }
+      else { toast.success('Submitted for review. We’ll notify you when it’s live.'); router.push(`${b}/products?tab=PENDING`); }
     } catch (e) { errors.set(e); setBusy(false); }
   };
 
@@ -139,7 +148,7 @@ function NewProduct() {
           </section>
         )}
         <section className="card card-pad grid gap-4"><h2 className="text-lg">Price, stock and business terms</h2><PricingFields value={pricing} onChange={setPricing} err={errors.field} /></section>
-        <Button size="lg" loading={busy} onClick={submit} className="justify-self-start">Submit for review</Button>
+        <Button size="lg" loading={busy} onClick={submit} className="justify-self-start">{ownStore ? 'Publish' : 'Submit for review'}</Button>
       </div>
     </>
   );

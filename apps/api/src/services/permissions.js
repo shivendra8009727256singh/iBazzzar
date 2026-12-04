@@ -25,6 +25,7 @@ export const CAPABILITY_LABELS = {
   'audit.view': 'Read the audit log',
   'settings.manage': 'Change platform settings',
   'shipping.manage': 'Advance sandbox shipments',
+  'store.manage': 'Run IBazzzar’s own store (products, stock, orders, profit)',
 };
 
 let cache = { at: 0, value: null };
@@ -53,4 +54,12 @@ export async function capabilitiesOf(db, roles) {
   if (roles.includes('ADMIN')) return [...allCapabilities];
   const matrix = await permissionMatrix(db);
   return [...new Set(roles.flatMap((r) => matrix[r] ?? []))];
+}
+
+/** Staff accounts (user ids) whose roles hold a capability — the Admin always included. */
+export async function staffWith(db, capability) {
+  const matrix = await permissionMatrix(db);
+  const roles = ['ADMIN', ...EDITABLE_ROLES.filter((r) => (matrix[r] ?? []).includes(capability))];
+  const rows = await db.userRole.findMany({ where: { role: { in: roles }, user: { status: 'ACTIVE' } }, select: { userId: true }, distinct: ['userId'] });
+  return rows.map((r) => r.userId);
 }

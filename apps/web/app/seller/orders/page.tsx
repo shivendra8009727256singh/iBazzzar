@@ -9,6 +9,7 @@ import { api, post } from '@/lib/api';
 import { formatDateTime, formatMoney, label, PAYMENT_TEXT } from '@/lib/format';
 import { InvoiceView, type Invoice } from '@/components/invoice-view';
 import { Alert, Badge, Button, ConfirmButton, Empty, Field, Input, Modal, PageHeader, Pagination, Select, Spinner, StatusBadge, Tabs, useFormErrors } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 type Parcel = {
   id: string; orderNumber: string; status: string; orderStatus: string; paymentMethod: string; paymentStatus: string; mode: string; createdAt: string;
@@ -20,6 +21,7 @@ type Parcel = {
 const NEXT: Record<string, string[]> = { CREATED: ['PICKED_UP'], PICKED_UP: ['IN_TRANSIT', 'FAILED_DELIVERY'], IN_TRANSIT: ['OUT_FOR_DELIVERY', 'DELIVERED', 'FAILED_DELIVERY'], OUT_FOR_DELIVERY: ['DELIVERED', 'FAILED_DELIVERY'], FAILED_DELIVERY: ['OUT_FOR_DELIVERY'] };
 
 function ShipDialog({ p, onDone }: { p: Parcel; onDone: () => void }) {
+  const b = useStoreBase();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'SANDBOX' | 'MANUAL'>('SANDBOX');
   const [carrier, setCarrier] = useState('');
@@ -28,7 +30,7 @@ function ShipDialog({ p, onDone }: { p: Parcel; onDone: () => void }) {
   const errors = useFormErrors();
   const ship = async () => {
     setBusy(true); errors.clear();
-    try { await post(`/seller/orders/${p.id}/ship`, { mode, ...(mode === 'MANUAL' ? { carrier, trackingRef: ref } : {}) }); toast.success('Shipped. Invoice issued.'); setOpen(false); onDone(); } catch (e) { errors.set(e); } finally { setBusy(false); }
+    try { await post(`${b}/orders/${p.id}/ship`, { mode, ...(mode === 'MANUAL' ? { carrier, trackingRef: ref } : {}) }); toast.success('Shipped. Invoice issued.'); setOpen(false); onDone(); } catch (e) { errors.set(e); } finally { setBusy(false); }
   };
   return (
     <>
@@ -47,6 +49,7 @@ function ShipDialog({ p, onDone }: { p: Parcel; onDone: () => void }) {
 }
 
 function TrackingUpdate({ shipment, onDone }: { shipment: Parcel['shipments'][number]; onDone: () => void }) {
+  const b = useStoreBase();
   const options = NEXT[shipment.status] ?? [];
   const [status, setStatus] = useState(options[0] ?? '');
   const [location, setLocation] = useState('');
@@ -54,7 +57,7 @@ function TrackingUpdate({ shipment, onDone }: { shipment: Parcel['shipments'][nu
   if (!options.length) return null;
   const save = async () => {
     setBusy(true);
-    try { await post(`/seller/shipments/${shipment.id}/events`, { status, ...(location ? { location } : {}) }); toast.success(`Marked ${label(status).toLowerCase()}`); setLocation(''); onDone(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    try { await post(`${b}/shipments/${shipment.id}/events`, { status, ...(location ? { location } : {}) }); toast.success(`Marked ${label(status).toLowerCase()}`); setLocation(''); onDone(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
   return (
     <div className="flex flex-wrap items-end gap-2">
@@ -66,16 +69,18 @@ function TrackingUpdate({ shipment, onDone }: { shipment: Parcel['shipments'][nu
 }
 
 function InvoiceButton({ id }: { id: string }) {
+  const b = useStoreBase();
   const [open, setOpen] = useState(false);
-  const { data } = useQuery({ queryKey: ['seller-invoice', id], queryFn: () => api<{ invoice: Invoice }>(`/seller/orders/${id}/invoice`), enabled: open });
+  const { data } = useQuery({ queryKey: [b, 'seller-invoice', id], queryFn: () => api<{ invoice: Invoice }>(`${b}/orders/${id}/invoice`), enabled: open });
   return (<><Button size="sm" variant="ghost" onClick={() => setOpen(true)}><FileText size={15} />Invoice</Button><Modal open={open} onOpenChange={setOpen} title="Tax invoice" wide>{data ? <InvoiceView invoice={data.invoice} /> : <Spinner />}</Modal></>);
 }
 
 function Orders() {
+  const b = useStoreBase();
   const initial = useSearchParams().get('status') ?? 'PENDING';
   const [status, setStatus] = useState(initial);
   const [page, setPage] = useState(1);
-  const { data, refetch } = useQuery({ queryKey: ['seller-orders', status, page], queryFn: () => api<{ orders: Parcel[]; page: number; pages: number; total: number }>(`/seller/orders?page=${page}${status ? `&status=${status}` : ''}`), placeholderData: keepPreviousData });
+  const { data, refetch } = useQuery({ queryKey: [b, 'seller-orders', status, page], queryFn: () => api<{ orders: Parcel[]; page: number; pages: number; total: number }>(`${b}/orders?page=${page}${status ? `&status=${status}` : ''}`), placeholderData: keepPreviousData });
   return (
     <>
       <PageHeader title="Orders" description="Only paid (or cash-on-delivery) orders appear here. Pack, ship and keep tracking up to date." />
@@ -104,9 +109,9 @@ function Orders() {
                 </div>
               ))}
               <footer className="flex flex-wrap gap-2 px-5 py-3 border-t border-line">
-                {p.status === 'PENDING' && <Button size="sm" onClick={async () => { try { await post(`/seller/orders/${p.id}/pack`); toast.success('Marked as packed'); refetch(); } catch (e) { toast.error((e as Error).message); } }}>Mark packed</Button>}
+                {p.status === 'PENDING' && <Button size="sm" onClick={async () => { try { await post(`${b}/orders/${p.id}/pack`); toast.success('Marked as packed'); refetch(); } catch (e) { toast.error((e as Error).message); } }}>Mark packed</Button>}
                 {p.status === 'PACKED' && <ShipDialog p={p} onDone={refetch} />}
-                {['PENDING', 'PACKED'].includes(p.status) && <ConfirmButton danger title="Cancel this parcel?" body="Stock is put back. A paid customer is refunded automatically." confirmLabel="Cancel parcel" reason={{ label: 'Reason shown to the customer' }} onConfirm={async (reason) => { await post(`/seller/orders/${p.id}/cancel`, { reason }); refetch(); }}>Cancel</ConfirmButton>}
+                {['PENDING', 'PACKED'].includes(p.status) && <ConfirmButton danger title="Cancel this parcel?" body="Stock is put back. A paid customer is refunded automatically." confirmLabel="Cancel parcel" reason={{ label: 'Reason shown to the customer' }} onConfirm={async (reason) => { await post(`${b}/orders/${p.id}/cancel`, { reason }); refetch(); }}>Cancel</ConfirmButton>}
                 {p.invoiceNumber && <InvoiceButton id={p.id} />}
               </footer>
             </article>

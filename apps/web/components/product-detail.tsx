@@ -302,6 +302,8 @@ export function ProductDetail({ data }: { data: Detail }) {
                   <span className="size-10 shrink-0 rounded-xl bg-emerald text-gold-light grid place-items-center"><Store size={18} /></span>
                   <div className="min-w-0">
                     <Link href={`/sellers/${offer.sellerSlug}`} className="font-semibold text-forest hover:underline flex items-center gap-1.5">{offer.sellerName}<BadgeCheck size={15} /></Link>
+                    {/* IBazzzar’s own store is labelled as such wherever it sells (no hidden preference in ranking). */}
+                    {offer.sellerOfficial && <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-gold/15 px-2 py-0.5 text-[11.5px] font-bold text-gold-ink">Official IBazzzar store</span>}
                     {seller?.description && <p className="text-[13px] text-muted mt-0.5 line-clamp-2">{seller.description}</p>}
                   </div>
                 </div>
@@ -312,7 +314,7 @@ export function ProductDetail({ data }: { data: Detail }) {
                       {data.offers.map((o) => (
                         <label key={o.listingId} className={cn('flex items-center gap-3 rounded-xl border p-3 cursor-pointer transition', o.listingId === offerId ? 'border-forest bg-mint' : 'border-line hover:border-line-strong')}>
                           <input type="radio" name="offer" className="checkbox mt-0" checked={o.listingId === offerId} onChange={() => { setOfferId(o.listingId); setQty(1); }} />
-                          <span className="flex-1 min-w-0"><span className="font-semibold block truncate">{o.sellerName}</span><span className="text-xs text-muted">{o.stock > 0 ? `${o.stock} in stock` : 'Out of stock'} · {o.codAllowed ? 'COD available' : 'Prepaid'}{o.wholesaleEnabled ? ` · MOQ ${o.moq}` : ''}</span></span>
+                          <span className="flex-1 min-w-0"><span className="font-semibold block truncate">{o.sellerName}{o.sellerOfficial && <span className="ml-1.5 text-[11px] font-bold text-gold-ink">· Official IBazzzar store</span>}</span><span className="text-xs text-muted">{o.stock > 0 ? `${o.stock} in stock` : 'Out of stock'} · {o.codAllowed ? 'COD available' : 'Prepaid'}{o.wholesaleEnabled ? ` · MOQ ${o.moq}` : ''}</span></span>
                           <span className="font-bold">{formatMoney(o.pricePaise)}</span>
                         </label>
                       ))}

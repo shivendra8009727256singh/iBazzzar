@@ -98,7 +98,7 @@ test('text is readable on every page and every two-step screen', async ({ browse
     await admin.getByLabel('I have saved these codes somewhere safe').check();
     await admin.getByRole('button', { name: 'Done' }).click();
     await expect(admin.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
-    for (const section of ['', 'orders', 'customers', 'products', 'finance', 'settings', 'staff']) {
+    for (const section of ['', 'orders', 'customers', 'products', 'finance', 'settings', 'staff', 'store', 'store/settings', 'store/products/new', 'store/profit']) {
       await admin.goto(`/admin/${section}`);
       await check(admin, `admin console /${section}`, report);
     }

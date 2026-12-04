@@ -5,11 +5,13 @@ import { RotateCcw } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
 import { ConfirmButton, Empty, PageHeader, Spinner, StatusBadge } from '@/components/ui';
+import { useStoreBase } from '@/components/store-base';
 
 type Ret = { id: string; orderNumber: string; status: string; reason: string; note: string | null; refundPaise: number; createdAt: string; items: { name: string; variantLabel: string; quantity: number }[] };
 
 export default function SellerReturnsPage() {
-  const { data, refetch } = useQuery({ queryKey: ['seller-returns'], queryFn: () => api<{ returns: Ret[] }>('/seller/returns') });
+  const b = useStoreBase();
+  const { data, refetch } = useQuery({ queryKey: [b, 'seller-returns'], queryFn: () => api<{ returns: Ret[] }>(`${b}/returns`) });
   if (!data) return <Spinner />;
   return (
     <>
@@ -26,10 +28,10 @@ export default function SellerReturnsPage() {
               {r.note && <p className="text-sm text-muted mt-1">Your note: {r.note}</p>}
               <div className="flex flex-wrap gap-2 mt-4">
                 {r.status === 'REQUESTED' && <>
-                  <ConfirmButton variant="primary" title="Approve this return?" body="Arrange collection with the customer. The refund is issued when you mark the item received." confirmLabel="Approve" onConfirm={async () => { await post(`/seller/returns/${r.id}/decision`, { decision: 'APPROVED' }); toast.success('Return approved'); refetch(); }}>Approve</ConfirmButton>
-                  <ConfirmButton danger title="Decline this return?" reason={{ label: 'Reason shown to the customer' }} confirmLabel="Decline" onConfirm={async (note) => { await post(`/seller/returns/${r.id}/decision`, { decision: 'REJECTED', note }); refetch(); }}>Decline</ConfirmButton>
+                  <ConfirmButton variant="primary" title="Approve this return?" body="Arrange collection with the customer. The refund is issued when you mark the item received." confirmLabel="Approve" onConfirm={async () => { await post(`${b}/returns/${r.id}/decision`, { decision: 'APPROVED' }); toast.success('Return approved'); refetch(); }}>Approve</ConfirmButton>
+                  <ConfirmButton danger title="Decline this return?" reason={{ label: 'Reason shown to the customer' }} confirmLabel="Decline" onConfirm={async (note) => { await post(`${b}/returns/${r.id}/decision`, { decision: 'REJECTED', note }); refetch(); }}>Decline</ConfirmButton>
                 </>}
-                {r.status === 'APPROVED' && <ConfirmButton variant="primary" title="Item received?" body="Stock is restored and the refund is issued." confirmLabel="Mark received" onConfirm={async () => { await post(`/seller/returns/${r.id}/receive`, { restock: true }); toast.success('Received and refunded'); refetch(); }}>Mark received</ConfirmButton>}
+                {r.status === 'APPROVED' && <ConfirmButton variant="primary" title="Item received?" body="Stock is restored and the refund is issued." confirmLabel="Mark received" onConfirm={async () => { await post(`${b}/returns/${r.id}/receive`, { restock: true }); toast.success('Received and refunded'); refetch(); }}>Mark received</ConfirmButton>}
               </div>
             </article>
           ))}

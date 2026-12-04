@@ -36,6 +36,11 @@ async function attributeRows(tx, attributes) {
   return rows;
 }
 
+/** IBazzzar’s own store publishes straight away (no moderation queue); every change is still in the audit log. */
+export async function isPlatformStore(tx, storeId) {
+  return Boolean((await tx.sellerStore.findUnique({ where: { id: storeId }, select: { platformStore: true } }))?.platformStore);
+}
+
 async function createListing(tx, { storeId, variantId, input, actorId }) {
   if (await tx.sellerListing.findUnique({ where: { storeId_sku: { storeId, sku: input.sku } } })) throw new DomainError('You already use this SKU', 409, { sku: 'This SKU is already in use in your store' });
   const warehouse = await tx.warehouse.findFirst({ where: { storeId, isDefault: true } });
@@ -44,7 +49,8 @@ async function createListing(tx, { storeId, variantId, input, actorId }) {
     data: {
       storeId, variantId, sku: input.sku, pricePaise: input.pricePaise, mrpPaise: input.mrpPaise, moq: input.moq,
       bulkPackUnits: input.bulkPackUnits, wholesaleEnabled: input.wholesaleEnabled, codAllowed: input.codAllowed, returnable: input.returnable,
-      status: 'PENDING',
+      costPaise: input.costPaise ?? null,
+      status: (await isPlatformStore(tx, storeId)) ? 'APPROVED' : 'PENDING',
       tiers: { create: input.tiers.map((t) => ({ minQty: t.minQty, pricePaise: t.pricePaise })) },
       inventory: { create: { warehouseId: warehouse.id, onHand: input.stock } },
     },
@@ -62,7 +68,7 @@ export async function createProduct(tx, { storeId, actorId, input }) {
     data: {
       slug: await uniqueSlug(tx, 'catalogProduct', `${input.brand} ${input.name}`), name: input.name, brandId: await brandId(tx, input.brand),
       categoryId: category.id, description: input.description, highlights: input.highlights, hsnCode: input.hsnCode ?? null,
-      createdByStoreId: storeId, status: 'PENDING',
+      createdByStoreId: storeId, status: (await isPlatformStore(tx, storeId)) ? 'APPROVED' : 'PENDING',
       searchText: buildSearchText({ name: input.name, brand: input.brand, category: category.name, highlights: input.highlights, attributes: input.attributes, variantLabels: [input.variantLabel] }),
       media: { create: input.images.map((url, i) => ({ url, alt: `${input.name} — photo ${i + 1}`, sortOrder: i, mediaAssetId: assets.find((a) => a.url === url)?.id })) },
       attributes: { create: await attributeRows(tx, input.attributes) },
@@ -130,7 +136,7 @@ export async function updateListing(tx, { storeId, actorId, listingId, input }) 
 export async function updateContent(tx, { storeId, actorId, productId, input }) {
   const product = await tx.catalogProduct.findUnique({ where: { id: productId }, include: { brand: true, category: true, variants: true, attributes: { include: { attribute: true } } } });
   if (!product || product.createdByStoreId !== storeId) throw new DomainError('Product not found', 404);
-  const data = { ...input, status: 'PENDING' };
+  const data = { ...input, status: (await isPlatformStore(tx, storeId)) ? 'APPROVED' : 'PENDING' };
   delete data.images; delete data.attributes;
   if (input.images) {
     const assets = await assertOwnMedia(tx, storeId, input.images);

@@ -576,6 +576,9 @@ model BusinessApprovalRequest {
 model SellerStore {
   id              String         @id @default(uuid()) @db.Uuid
   slug            String         @unique
+  /// true for IBazzzar's own store (run from the admin console; no commission, no payouts). Unique, so there is only
+  /// ever one; every other store leaves it null.
+  platformStore   Boolean?       @unique
   name            String
   description     String
   legalName       String
@@ -772,6 +775,8 @@ model SellerListing {
   sku         String
   pricePaise  Decimal       @db.Decimal(14, 0)
   mrpPaise    Decimal       @db.Decimal(14, 0)
+  /// What one unit costs the store to buy (GST-inclusive). Used for the own store's profit report; optional.
+  costPaise   Decimal?      @db.Decimal(14, 0)
   moq         Int           @default(1)
   bulkPackUnits Int         @default(1)
   wholesaleEnabled Boolean  @default(true)
@@ -1147,6 +1152,7 @@ model OrderItem {
   image         String?
   quantity      Int
   unitPaise     Decimal       @db.Decimal(14, 0) // tax-inclusive selling price per unit
+  unitCostPaise Decimal?      @db.Decimal(14, 0) // the listing's cost per unit when ordered (own store profit report)
   mrpPaise      Decimal       @db.Decimal(14, 0)
   lineTotalPaise Decimal      @db.Decimal(14, 0) // unitPaise × quantity
   discountPaise Decimal       @default(0) @db.Decimal(14, 0)

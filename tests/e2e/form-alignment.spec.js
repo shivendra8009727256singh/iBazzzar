@@ -131,7 +131,7 @@ test('fields placed side by side line up on every form', async ({ browser, baseU
     expect((await adminCtx.request.post('/api/auth/admin/login', { data: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).status()).toBe(200);
     await setUpTwoStepViaApi(adminCtx.request);
     const admin = await adminCtx.newPage();
-    for (const section of ['settings', 'cms', 'coupons', 'promotions', 'notifications', 'emails', 'staff', 'categories', 'brands', 'products', 'inventory', 'orders', 'customers', 'organizations', 'sellers', 'shipping', 'returns', 'payments', 'refunds', 'finance', 'reports', 'audit', 'media', 'support', 'b2b', 'analytics']) {
+    for (const section of ['settings', 'cms', 'coupons', 'promotions', 'notifications', 'emails', 'staff', 'categories', 'brands', 'products', 'inventory', 'orders', 'customers', 'organizations', 'sellers', 'shipping', 'returns', 'payments', 'refunds', 'finance', 'reports', 'audit', 'media', 'support', 'b2b', 'analytics', 'store', 'store/settings', 'store/products/new']) {
       await admin.goto(`/admin/${section}`);
       await check(admin, `admin /${section}`, report);
       await open(admin, /^(New|Add|Create)\b/);

@@ -19,6 +19,7 @@ import * as P from '@/components/admin/people';
 import * as K from '@/components/admin/catalog';
 import * as C from '@/components/admin/commerce';
 import * as X2 from '@/components/admin/platform';
+import { OwnStore } from '@/components/admin/own-store';
 import { AnalyticsPage } from '@/components/admin/insights';
 import { Dashboard } from '@/components/admin/dashboard';
 import { TwoStepSetup } from '@/components/two-step';
@@ -54,6 +55,16 @@ const ITEMS: Item[] = [
   { id: 'reports', label: 'Reports', icon: BarChart3, cap: 'reports.view', group: 'Reports' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, cap: 'audit.view', group: 'Reports' },
   { id: 'settings', label: 'Settings', icon: Settings, cap: 'settings.manage', group: 'Reports' },
+  // IBazzzar's own store (run here instead of a separate seller account).
+  { id: 'store', label: 'Store overview', icon: Store, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/products', label: 'Products & stock', icon: Package, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/orders', label: 'Store orders', icon: ShoppingCart, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/returns', label: 'Store returns', icon: Undo2, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/rfqs', label: 'Quotation requests', icon: FileText, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/purchase-orders', label: 'Purchase orders', icon: ClipboardCheck, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/reviews', label: 'Store reviews', icon: Star, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/profit', label: 'Profit', icon: LineChart, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/settings', label: 'Store settings', icon: Settings, cap: 'store.manage', group: 'Our store' },
 ];
 
 type Meta = { roles: string[]; capabilities: string[]; labels: Record<string, string> };
@@ -162,7 +173,8 @@ function TwoStepGate({ enabled, onEnabled }: { enabled: boolean; onEnabled: () =
 
 export default function AdminPage({ params }: { params: Promise<{ section?: string[] }> }) {
   const { section } = use(params);
-  const current = section?.[0] ?? '';
+  // The whole path (e.g. store/products/new) so the own store's pages can have sub-pages.
+  const current = section?.join('/') ?? '';
   const { user, loading } = useSession();
   const router = useRouter();
   const qc = useQueryClient();
@@ -185,7 +197,10 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
   const isAdmin = meta.data.roles.includes('ADMIN');
   const roleLabel = meta.data.roles.map((r) => meta.data.labels[r] ?? r).join(', ');
   const visible = ITEMS.filter((i) => can(i.cap));
-  const active = visible.find((i) => i.id === current) ?? visible[0];
+  // Exact match first, else the longest section the path sits under (store/products/new → store/products).
+  const active = visible.find((i) => i.id === current)
+    ?? [...visible].filter((i) => i.id && current.startsWith(`${i.id}/`)).sort((a, b) => b.id.length - a.id.length)[0]
+    ?? visible[0];
   const groups = [...new Set(visible.map((i) => i.group))];
   const signOut = async () => { await post('/auth/logout'); qc.clear(); router.push(isAdmin ? '/admin/login' : '/login?portal=staff'); };
   const views: Record<string, React.ReactNode> = {
@@ -270,7 +285,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
               <li className="font-semibold text-ink" aria-current="page">{active?.label ?? 'Console'}</li>
             </ol>
           </nav>
-          <Suspense fallback={<Spinner />}>{active ? views[active.id] : <p>No sections are available for your role.</p>}</Suspense>
+          <Suspense fallback={<Spinner />}>{active ? (active.id === 'store' || active.id.startsWith('store/') ? <OwnStore path={current === 'store' || current.startsWith('store/') ? current : active.id} /> : views[active.id]) : <p>No sections are available for your role.</p>}</Suspense>
         </main>
       </div>
     </div>
