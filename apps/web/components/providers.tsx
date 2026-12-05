@@ -63,6 +63,7 @@ function CartProvider({ children }: { children: React.ReactNode }) {
   const [wishlist, setWishlist] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const merged = useRef<string | null>(null);
+  const merging = useRef<Promise<void> | null>(null);
 
   const applyServer = useCallback((data: ServerCart) => {
     setLines([...data.cart.items.map((i) => ({ ...i, savedForLater: false })), ...data.cart.savedForLater.map((i) => ({ ...i, savedForLater: true }))]);
@@ -86,7 +87,8 @@ function CartProvider({ children }: { children: React.ReactNode }) {
     }
     if (merged.current === user.id) return;
     merged.current = user.id;
-    (async () => {
+    // Cart changes made while this runs wait for it, so its (older) answer can't overwrite them.
+    merging.current = (async () => {
       try {
         const items = mergeLines(local.lines, pending).filter((l) => !l.savedForLater).map(({ listingId, quantity }) => ({ listingId, quantity }));
         const data = await post<ServerCart>('/cart/merge', { items, mode: local.mode });
@@ -111,7 +113,10 @@ function CartProvider({ children }: { children: React.ReactNode }) {
   }, [qc]);
 
   const value = useMemo<CartState>(() => {
-    const setServerItem = async (listingId: string, quantity: number, savedForLater?: boolean) => applyServer(await put<ServerCart>('/cart/items', { listingId, quantity, savedForLater }));
+    const setServerItem = async (listingId: string, quantity: number, savedForLater?: boolean) => {
+      if (merging.current) await merging.current;
+      applyServer(await put<ServerCart>('/cart/items', { listingId, quantity, savedForLater }));
+    };
     return {
       lines: lines.filter((l) => !l.savedForLater),
       saved: lines.filter((l) => l.savedForLater),

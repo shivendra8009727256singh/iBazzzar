@@ -116,6 +116,36 @@ test('a new shopper registers, pays online and gets a confirmed order', async ({
   await expect(page.getByText('Confirmed').first()).toBeVisible();
 });
 
+test('a shopper with a saved address can add a new one at checkout (the form stays open)', async ({ page, baseURL }) => {
+  const req = page.request;
+  const headers = { Origin: baseURL };
+  expect((await req.post('/api/auth/register', { headers, data: { accountType: 'customer', name: 'Meera Shah', email: `meera-${unique()}@example.test`, phone: phone(), password: 'Bright sunny window 42', acceptTerms: true } })).status()).toBe(201);
+  expect((await req.post('/api/account/addresses', { headers, data: { label: 'HOME', name: 'Meera Shah', phone: '9876543210', line1: '5 Old Saved Street', city: 'Pune', state: 'Maharashtra', pincode: '411001' } })).status()).toBe(201);
+  await page.goto('/products/arc-desk-lamp');
+  await expect(page.getByText('Meera', { exact: true })).toBeVisible(); // signed in and interactive
+  await page.getByRole('button', { name: 'Buy Now' }).first().click();
+  await expect(page).toHaveURL(/\/checkout/);
+  await expect(page.getByText('5 Old Saved Street')).toBeVisible();
+  await page.getByRole('button', { name: '+ Add a new address' }).click();
+  // The new-address form opens and stays open (it used to vanish as the saved one was re-selected).
+  const street = page.getByLabel('House, building and street');
+  await expect(street).toBeVisible();
+  await page.waitForTimeout(1_500);
+  await expect(street).toBeVisible();
+  await expect(street).toHaveValue('');
+  await street.fill('77 New Lane');
+  await page.getByLabel('City').fill('Jaipur');
+  await page.getByLabel('PIN code').fill('302001');
+  await page.getByLabel('State or union territory').selectOption('Rajasthan');
+  await expect(street).toHaveValue('77 New Lane');
+  await page.getByRole('button', { name: 'Continue to delivery' }).click();
+  await expect(page.getByText(/77 New Lane, Jaipur, Rajasthan/)).toBeVisible();
+  // Picking the saved address again still works.
+  await page.getByRole('button', { name: 'Change' }).first().click();
+  await page.getByRole('radiogroup', { name: 'Saved addresses' }).getByRole('radio').first().check();
+  await expect(street).toBeHidden();
+});
+
 test('the Admin signs in only on its own page; a stale legacy cookie does not break sign-in', async ({ page, context }) => {
   const email = process.env.ADMIN_EMAIL;
   const password = process.env.ADMIN_PASSWORD;

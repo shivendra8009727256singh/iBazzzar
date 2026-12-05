@@ -76,12 +76,17 @@ export default function CheckoutPage() {
   const errors = useFormErrors();
 
   const { data: saved } = useQuery({ queryKey: ['addresses'], queryFn: () => api<{ addresses: (Address & { id: string })[] }>('/account/addresses').then((r) => r.addresses), enabled: !!user });
+  // Pick the default saved address once, when the list first arrives. Running it again would undo
+  // "+ Add a new address", which empties the form on purpose.
+  const [defaultPicked, setDefaultPicked] = useState(false);
   useEffect(() => {
-    if (saved?.length && !addressId && !address.line1) {
+    if (defaultPicked || !saved) return;
+    setDefaultPicked(true);
+    if (saved.length && !addressId && !address.line1) {
       const d = saved.find((a) => a.isDefault) ?? saved[0];
       setAddressId(d.id); setAddress(d);
     }
-  }, [saved, addressId, address.line1]);
+  }, [saved, defaultPicked, addressId, address.line1]);
   useEffect(() => { if (user && !guest.name) setAddress((a) => (a.name ? a : { ...a, name: user.name, phone: user.phone ?? '' })); }, [user, guest.name]);
 
   const addressReady = address.state && /^[1-9]\d{5}$/.test(address.pincode);
