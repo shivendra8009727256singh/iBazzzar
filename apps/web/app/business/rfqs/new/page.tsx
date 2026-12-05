@@ -105,12 +105,12 @@ function NewRfq() {
               <button type="button" className="btn btn-ghost btn-icon" aria-label={`Remove item ${i + 1}`} onClick={() => setItems(items.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={() => setItems([...items, { description: '', quantity: 1 }])}><Plus size={15} />Describe an item not in the catalogue</Button>
+          <Button type="button" variant="outline" size="sm" className="justify-self-start max-w-full whitespace-normal text-left" onClick={() => setItems([...items, { description: '', quantity: 1 }])}><Plus size={15} />Describe an item not in the catalogue</Button>
           {errors.field('items') && <p className="error-text">{errors.field('items')}</p>}
         </div>
         <Field label="Requirements and notes" required error={errors.field('notes')} hint="Specifications, packaging, delivery window, invoice needs"><Textarea rows={4} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
         <div>
-          <label className="btn btn-outline btn-sm cursor-pointer"><Paperclip size={15} />Attach drawing or spec (PDF/image, max 8 MB)<input type="file" className="sr-only" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => attach(e.target.files?.[0])} /></label>
+          <label className="btn btn-outline btn-sm cursor-pointer max-w-full whitespace-normal text-left"><Paperclip size={15} className="shrink-0" />Attach drawing or spec (PDF/image, max 8 MB)<input type="file" className="sr-only" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => attach(e.target.files?.[0])} /></label>
           {files.length > 0 && <ul className="mt-2 text-sm grid gap-1">{files.map((f) => <li key={f.id} className="flex items-center gap-2"><Paperclip size={13} />{f.name}<button className="text-danger text-xs" onClick={() => setFiles(files.filter((x) => x.id !== f.id))}>Remove</button></li>)}</ul>}
         </div>
         <Button size="lg" loading={busy} onClick={submit} disabled={!items.length}>Send to sellers</Button>

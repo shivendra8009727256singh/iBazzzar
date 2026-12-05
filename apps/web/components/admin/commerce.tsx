@@ -185,7 +185,7 @@ export function B2B() {
     <Section title="B2B: RFQs, quotations and POs" description="Business procurement across the marketplace. Open a buyer to see their credit and history.">
       <form className="flex gap-2 mb-4" onSubmit={(e) => { e.preventDefault(); set({ q: text.trim() }); }}><Input className="max-w-xs min-h-[40px]" aria-label="Search B2B" placeholder="RFQ, PO number, buyer or seller" value={text} onChange={(e) => setText(e.target.value)} /><Button variant="outline" type="submit">Search</Button></form>
       <Loadable query={query}>{(d) => (
-        <div className="grid gap-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <section><h2 className="text-lg mb-2">Purchase orders</h2><Table head={['PO', 'Buyer', 'Seller', 'Terms', 'Status', 'Total']} empty={!d.purchaseOrders.length}>{d.purchaseOrders.map((p) => <tr key={p.id}><td>{p.number}<span className="block text-xs text-muted">{formatDate(p.createdAt)}</span></td><td><Link href={`/admin/organizations?open=${p.organizationId}`} className="hover:underline">{p.organization}</Link></td><td>{p.seller}</td><td>{label(p.paymentTerms)}</td><td><StatusBadge status={p.status} /></td><td>{formatMoney(p.totalPaise)}</td></tr>)}</Table></section>
           <section><h2 className="text-lg mb-2">RFQs</h2><Table head={['RFQ', 'Buyer', 'Items', 'Sellers asked', 'Status']} empty={!d.rfqs.length}>{d.rfqs.map((r) => <tr key={r.id}><td>{r.title}<span className="block text-xs text-muted">{r.number} · {formatDate(r.createdAt)}</span></td><td><Link href={`/admin/organizations?open=${r.organizationId}`} className="hover:underline">{r.organization}</Link></td><td>{r.items}</td><td>{r.sellers}</td><td><StatusBadge status={r.status} /></td></tr>)}</Table></section>
           <section><h2 className="text-lg mb-2">Quotations</h2><Table head={['RFQ', 'Seller', 'Revision', 'Total', 'Status']} empty={!d.quotations.length}>{d.quotations.map((x) => <tr key={x.id}><td>{x.rfq} · {x.title}</td><td>{x.seller}</td><td>{x.revision}</td><td>{x.totalPaise == null ? '—' : formatMoney(x.totalPaise)}</td><td><StatusBadge status={x.status} /></td></tr>)}</Table></section>
@@ -201,7 +201,7 @@ export function Payments() {
   return (
     <Section title="Payments" description="Razorpay runs in test mode only until live payments are approved. Mismatched or late payments are flagged here, never applied automatically.">
       <Loadable query={query}>{(d) => (
-        <div className="grid gap-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <div className="flex flex-wrap gap-2"><Badge tone={d.provider.startsWith('Razorpay') ? 'success' : 'warning'}>Provider: {d.provider}</Badge><Badge tone={d.webhook === 'Configured' ? 'success' : 'warning'}>Webhook: {d.webhook}</Badge></div>
           <div className="grid gap-3 grid-cols-2 md:grid-cols-4">{Object.entries(d.totals).map(([k, v]) => <Link key={k} href={`/admin/orders?payment=${k}`} className="card p-4 hover:shadow-lift"><p className="text-sm text-muted">{PAYMENT_TEXT[k] ?? label(k)}</p><p className="font-bold text-lg">{formatMoney(v.amountPaise)}</p><p className="text-xs text-muted">{v.count} orders</p></Link>)}</div>
           {d.anomalies.length > 0 && <Alert tone="warning" title={`${d.anomalies.length} payment anomalies need review`}><ul className="mt-1">{d.anomalies.map((a) => <li key={a.id}><Link className="underline" href={`/admin/orders?open=${a.entityId}`}>{a.action === 'payment.mismatch' ? 'Amount mismatch' : 'Paid after cancellation — refund needed'} · order {a.entityId.slice(0, 8)}</Link> · {formatDateTime(a.createdAt)}</li>)}</ul></Alert>}
@@ -250,7 +250,7 @@ export function Finance({ can }: { can: Can }) {
   return (
     <Section title="Commissions & settlements" description="Seller balances from the append-only ledger. Record a payout only after the money has actually been sent; it can never exceed the payable balance, and held sellers can’t be paid.">
       <Loadable query={query}>{(d) => (
-        <div className="grid gap-6">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <Table head={['Seller', 'Sales + delivery', 'Commission', 'Refunds', 'Paid out', 'Payable', '']} empty={!d.balances.length}>
             {d.balances.map((b) => <tr key={b.storeId} className={b.payoutHold ? 'bg-danger-bg/40' : undefined}>
               <td><Link href={`/admin/sellers?open=${b.storeId}`} className="font-semibold hover:underline">{b.seller}</Link><span className="block text-xs text-muted">{b.payoutAccount ? `••••${b.payoutAccount.accountLast4} ${b.payoutAccount.verified ? '· verified' : '· unverified'}` : 'No bank account'}{b.commissionBps != null ? ` · ${pct(b.commissionBps)} commission` : ''}</span>{b.payoutHold && <Badge tone="danger" className="mt-1">On hold: {b.payoutHoldReason}</Badge>}</td>
