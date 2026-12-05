@@ -196,10 +196,25 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     const [listing] = await loadListingsWhere(prisma, { id: req.params.id });
     res.json({ listing: sellerListingView(listing) });
   });
+  // The product page content a store created, for its edit form (with the reviewer's note, if any).
+  app.get(`${base}/products/:id`, seller, async (req, res) => {
+    const p = await prisma.catalogProduct.findUnique({
+      where: { id: uuid.parse(req.params.id) },
+      include: { brand: true, category: true, media: { orderBy: { sortOrder: 'asc' } }, attributes: { include: { attribute: true } }, variants: { include: { listings: { where: { storeId: req.storeId }, select: { moderationNote: true } } } } },
+    });
+    if (!p || p.createdByStoreId !== req.storeId) throw new DomainError('Product not found', 404);
+    res.json({
+      product: {
+        id: p.id, slug: p.slug, name: p.name, brand: p.brand.name, category: p.category.name, status: p.status, description: p.description, highlights: p.highlights, hsnCode: p.hsnCode,
+        images: p.media.map((x) => x.url), attributes: Object.fromEntries(p.attributes.map((a) => [a.attribute.name, a.value])),
+        moderationNote: p.variants.flatMap((v) => v.listings).map((l) => l.moderationNote).find(Boolean) ?? null,
+      },
+    });
+  });
   app.patch(`${base}/products/:id`, seller, async (req, res) => {
     const input = productContentUpdateSchema.parse(req.body);
-    await transaction(prisma, (tx) => products.updateContent(tx, { storeId: req.storeId, actorId: req.user.id, productId: uuid.parse(req.params.id), input }));
-    res.json({ ok: true, status: 'PENDING' });
+    const updated = await transaction(prisma, (tx) => products.updateContent(tx, { storeId: req.storeId, actorId: req.user.id, productId: uuid.parse(req.params.id), input }));
+    res.json({ ok: true, status: updated.status });
   });
   app.post(`${base}/listings/:id/stock`, seller, async (req, res) => {
     const input = stockAdjustSchema.parse(req.body);

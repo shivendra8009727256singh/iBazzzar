@@ -115,6 +115,7 @@ function Products() {
                 <p className="text-xs text-muted">SKU {l.sku} · {l.brand}{!l.ownsProduct && ' · your offer on a shared product page'}</p>
                 <div className="flex flex-wrap gap-1.5 mt-1.5"><StatusBadge status={l.status} />{l.productStatus !== 'APPROVED' && l.ownsProduct && <Badge tone="warning">Product page {label(l.productStatus).toLowerCase()}</Badge>}{l.promotion && <Badge tone="danger">In deal: {l.promotion.name}</Badge>}</div>
                 {l.moderationNote && <p className="text-sm text-warning mt-1.5">Reviewer: {l.moderationNote}</p>}
+                {l.status === 'CHANGES_REQUESTED' && <p className="text-xs text-muted mt-1">Fix it with {l.ownsProduct ? '“Edit product page” or “Edit”' : '“Edit”'} and save: it goes back for review.</p>}
               </div>
               <div className="text-sm min-w-[120px]"><p className="price">{formatMoney(l.pricePaise)}</p><p className="mrp text-xs">{formatMoney(l.mrpPaise)}</p></div>
               <div className={cn('text-sm min-w-[110px]', l.stock <= data.lowStockThreshold && 'text-warning font-semibold')}><p>{l.stock} available</p><p className="text-xs text-muted">{l.reserved} held</p></div>
@@ -122,6 +123,7 @@ function Products() {
                 <EditListing l={l} onSaved={refetch} />
                 <Stock l={l} onSaved={refetch} />
                 {['APPROVED', 'PAUSED'].includes(l.status) && <Button size="sm" variant="ghost" onClick={async () => { await patch(`${b}/listings/${l.id}`, { paused: l.status === 'APPROVED' }); refetch(); }}>{l.status === 'APPROVED' ? 'Pause' : 'Resume'}</Button>}
+                {l.ownsProduct && l.productStatus !== 'REJECTED' && <Link href={`${b}/products/${l.catalogProductId}/edit`} className="btn btn-ghost btn-sm">Edit product page</Link>}
                 {l.ownsProduct && <Link href={`${b}/products/new?variantOf=${l.catalogProductId}`} className="btn btn-ghost btn-sm">Add variant</Link>}
                 {l.status === 'APPROVED' && <Link href={`/products/${l.slug}`} className="btn btn-ghost btn-sm">View</Link>}
               </div>

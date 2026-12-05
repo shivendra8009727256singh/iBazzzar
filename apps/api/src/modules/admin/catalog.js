@@ -37,7 +37,8 @@ export function registerAdminCatalog(app, { prisma, storage }) {
   app.get('/api/admin/moderation', catalogue, async (_req, res) => {
     const [productsPending, offersPending] = await Promise.all([
       prisma.catalogProduct.findMany({
-        where: { status: { in: ['PENDING', 'CHANGES_REQUESTED'] } }, orderBy: { updatedAt: 'asc' }, take: 100,
+        // Only what waits for a decision: "changes requested" waits for the seller, and comes back as PENDING once they fix it.
+        where: { status: 'PENDING' }, orderBy: { updatedAt: 'asc' }, take: 100,
         include: { brand: true, category: true, media: { orderBy: { sortOrder: 'asc' } }, attributes: { include: { attribute: true } }, variants: { include: { listings: { include: { store: { select: { name: true } }, tiers: true } } } } },
       }),
       loadListingsWhere(prisma, { status: 'PENDING', variant: { product: { status: 'APPROVED' } } }),
@@ -52,10 +53,13 @@ export function registerAdminCatalog(app, { prisma, storage }) {
     });
   });
 
+  // Only submissions still waiting can be decided, so two reviewers (or a double click) can't decide one twice.
+  const DECIDABLE = ['PENDING', 'CHANGES_REQUESTED'];
   async function moderate(tx, req, kind, id, decision, note) {
     if (kind === 'product') {
       const p = await tx.catalogProduct.findUnique({ where: { id }, include: { variants: { include: { listings: true } } } });
       if (!p) throw new DomainError('Product not found', 404);
+      if (!DECIDABLE.includes(p.status)) throw new DomainError(`This product was already ${p.status === 'APPROVED' ? 'approved' : 'rejected'}`, 409);
       await tx.catalogProduct.update({ where: { id }, data: { status: decision } });
       const pendingListings = p.variants.flatMap((v) => v.listings).filter((l) => ['PENDING', 'CHANGES_REQUESTED'].includes(l.status));
       await tx.sellerListing.updateMany({ where: { id: { in: pendingListings.map((l) => l.id) } }, data: { status: decision, moderationNote: note ?? null } });
@@ -65,6 +69,8 @@ export function registerAdminCatalog(app, { prisma, storage }) {
     } else {
       const l = await tx.sellerListing.findUnique({ where: { id }, include: { variant: { include: { product: true } } } });
       if (!l) throw new DomainError('Listing not found', 404);
+      if (!DECIDABLE.includes(l.status)) throw new DomainError('This offer was already decided', 409);
+      if (decision === 'APPROVED' && l.variant.product.status !== 'APPROVED') throw new DomainError('Approve the product first; its offers go live with it', 409);
       await tx.sellerListing.update({ where: { id }, data: { status: decision, moderationNote: note ?? null } });
       await notifyStoreOwners(tx, l.storeId, { title: decision === 'APPROVED' ? 'Offer approved' : 'Offer needs attention', body: `${l.variant.product.name} (${l.variant.label})${note ? `: ${note}` : ' is now live.'}`, link: '/seller/products' });
     }

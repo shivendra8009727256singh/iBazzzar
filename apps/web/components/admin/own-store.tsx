@@ -17,6 +17,7 @@ import { Section } from './kit';
 import SellerOverview from '@/app/seller/page';
 import SellerProductsPage from '@/app/seller/products/page';
 import NewProductPage from '@/app/seller/products/new/page';
+import EditProductPage from '@/app/seller/products/[id]/edit/page';
 import SellerOrdersPage from '@/app/seller/orders/page';
 import SellerReturnsPage from '@/app/seller/returns/page';
 import SellerRfqsPage from '@/app/seller/rfqs/page';
@@ -186,10 +187,12 @@ export function OwnStore({ path }: { path: string }) {
   }
   const sub = path.replace(/^store\/?/, '');
   const po = sub.match(/^purchase-orders\/([0-9a-f-]{36})$/);
+  const edit = sub.match(/^products\/([0-9a-f-]{36})\/edit$/);
   let screen: React.ReactNode;
   if (sub === '') screen = <SellerOverview />;
   else if (sub === 'products') screen = <SellerProductsPage />;
   else if (sub === 'products/new') screen = <NewProductPage />;
+  else if (edit) screen = <EditProductPage params={Promise.resolve({ id: edit[1] })} />;
   else if (sub === 'orders') screen = <SellerOrdersPage />;
   else if (sub === 'returns') screen = <SellerReturnsPage />;
   else if (sub === 'rfqs') screen = <SellerRfqsPage />;

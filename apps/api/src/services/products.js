@@ -123,7 +123,14 @@ export async function updateListing(tx, { storeId, actorId, listingId, input }) 
   let status = listing.status;
   if (paused === true && status === 'APPROVED') status = 'PAUSED';
   if (paused === false && status === 'PAUSED') status = 'APPROVED';
-  const updated = await tx.sellerListing.update({ where: { id: listingId }, data: { ...rest, status } });
+  // Fixing an offer the reviewer sent back resubmits it; so does fixing the price of a product sent back.
+  const resubmit = status === 'CHANGES_REQUESTED';
+  if (resubmit) status = 'PENDING';
+  const updated = await tx.sellerListing.update({ where: { id: listingId }, data: { ...rest, status, ...(resubmit ? { moderationNote: null } : {}) } });
+  if (resubmit) {
+    const variant = await tx.productVariant.findUnique({ where: { id: listing.variantId }, include: { product: true } });
+    if (variant.product.status === 'CHANGES_REQUESTED' && variant.product.createdByStoreId === storeId) await tx.catalogProduct.update({ where: { id: variant.product.id }, data: { status: 'PENDING' } });
+  }
   if (input.tiers) {
     await tx.priceTier.deleteMany({ where: { listingId } });
     await tx.priceTier.createMany({ data: input.tiers.map((t) => ({ listingId, minQty: t.minQty, pricePaise: t.pricePaise })) });
@@ -136,7 +143,9 @@ export async function updateListing(tx, { storeId, actorId, listingId, input }) 
 export async function updateContent(tx, { storeId, actorId, productId, input }) {
   const product = await tx.catalogProduct.findUnique({ where: { id: productId }, include: { brand: true, category: true, variants: true, attributes: { include: { attribute: true } } } });
   if (!product || product.createdByStoreId !== storeId) throw new DomainError('Product not found', 404);
-  const data = { ...input, status: (await isPlatformStore(tx, storeId)) ? 'APPROVED' : 'PENDING' };
+  if (product.status === 'REJECTED') throw new DomainError('This product was rejected. Add it again as a new product if you can fix the reason given.', 409);
+  const platform = await isPlatformStore(tx, storeId);
+  const data = { ...input, status: platform ? 'APPROVED' : 'PENDING' };
   delete data.images; delete data.attributes;
   if (input.images) {
     const assets = await assertOwnMedia(tx, storeId, input.images);
@@ -150,6 +159,10 @@ export async function updateContent(tx, { storeId, actorId, productId, input }) 
   const attributes = input.attributes ?? Object.fromEntries(product.attributes.map((a) => [a.attribute.name, a.value]));
   data.searchText = buildSearchText({ name: input.name ?? product.name, brand: product.brand.name, category: product.category.name, highlights: input.highlights ?? product.highlights, attributes, variantLabels: product.variants.map((v) => v.label) });
   const updated = await tx.catalogProduct.update({ where: { id: productId }, data });
+  // The store's own offers that were sent back go back for review with the product.
+  if (!platform) {
+    await tx.sellerListing.updateMany({ where: { storeId, status: 'CHANGES_REQUESTED', variant: { catalogProductId: productId } }, data: { status: 'PENDING', moderationNote: null } });
+  }
   await audit(tx, { actorId, action: 'product.edited', entityType: 'catalog_product', entityId: productId, metadata: { fields: Object.keys(input) } });
   return updated;
 }
