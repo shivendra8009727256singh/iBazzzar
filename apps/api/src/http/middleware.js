@@ -91,8 +91,8 @@ export function publicUser(user, session) {
   return {
     id: user.id, name: user.name, email: user.email, phone: user.phone, emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt, marketingOptIn: user.marketingOptIn,
-    // Two-step sign-in: on for this account; and, for staff, whether this session still has to pass it.
-    mfaEnabled: Boolean(user.totpEnabledAt), mfaRequired: roles.length > 0 && !session?.mfaVerifiedAt,
+    // Staff: whether this session still has to pass the emailed sign-in code (one from before email codes).
+    mfaRequired: roles.length > 0 && !session?.mfaVerifiedAt,
     staffRole: roles[0] ?? null, staffRoleLabel: roles[0] ? staffRoles[roles[0]].label : null, roles,
     organizations, stores,
     activeOrganizationId: session?.activeOrganizationId && organizations.some((o) => o.id === session.activeOrganizationId) ? session.activeOrganizationId : organizations[0]?.id ?? null,

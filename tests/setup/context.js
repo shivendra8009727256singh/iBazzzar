@@ -8,7 +8,6 @@ import { createApp } from '../../apps/api/src/app.js';
 import { createPrisma } from '../../apps/api/src/lib/db.js';
 import { createPayments } from '../../apps/api/src/integrations/payments.js';
 import { hashPassword } from '../../apps/api/src/lib/security.js';
-import { totp } from '../../apps/api/src/lib/totp.js';
 import { createShipping } from '../../apps/api/src/integrations/shipping.js';
 import { seedReference, seedDemo } from '../../apps/api/prisma/seed.js';
 
@@ -79,6 +78,12 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
       if (res.status !== 201) throw new Error(`register failed: ${res.status} ${JSON.stringify(res.body)}`);
       return { agent, user: res.body.user, email };
     },
+    /** Signs an existing account in on a new agent (password, then the emailed code). */
+    async login(email, password = 'Correct horse battery 9') {
+      const agent = ctx.agent();
+      const user = await ctx.signInWithEmailCode(agent, '/api/auth/login', email, password);
+      return { agent, user };
+    },
     /** The Admin as scripts/create-admin.mjs creates it, signed in through /api/auth/admin/login. */
     async admin() {
       if (await prisma.user.findUnique({ where: { email: ADMIN_EMAIL } })) throw new Error('admin() can only be called once per context');
@@ -86,7 +91,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
       const agent = ctx.agent();
       // Password, then the 6-digit code emailed to the Admin, as in production.
       const signedIn = await ctx.signInWithEmailCode(agent, '/api/auth/admin/login', ADMIN_EMAIL, ADMIN_PASSWORD);
-      return { agent, user: { ...signedIn.user, id: user.id }, email: ADMIN_EMAIL };
+      return { agent, user: { ...signedIn, id: user.id }, email: ADMIN_EMAIL };
     },
     /** The 6-digit sign-in code in the latest email sent to this address. */
     emailCode(email) {
@@ -94,7 +99,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
       if (!mail) throw new Error(`no sign-in code emailed to ${email}`);
       return mail.subject.slice(0, 6);
     },
-    /** Staff and the Admin: password, then the code from the email. Returns the signed-in user. */
+    /** Signing in: password, then the code from the email. Returns the signed-in user. */
     async signInWithEmailCode(agent, path, email, password = 'Correct horse battery 9') {
       const res = await agent.post(path).send({ email, password });
       if (res.status !== 200 || res.body.method !== 'email') throw new Error(`sign-in did not ask for an email code: ${res.status} ${JSON.stringify(res.body)}`);
@@ -102,16 +107,6 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
       if (ok.status !== 200) throw new Error(`email code not accepted: ${ok.status} ${JSON.stringify(ok.body)}`);
       return ok.body.user;
     },
-    /** Sets up two-step sign-in for the signed-in agent, as the authenticator-app screens do. Returns the secret and recovery codes. */
-    async enableTwoStep(agent) {
-      const setup = await agent.post('/api/auth/two-step/setup').send({});
-      if (setup.status !== 200) throw new Error(`two-step setup failed: ${setup.status} ${JSON.stringify(setup.body)}`);
-      const enabled = await agent.post('/api/auth/two-step/enable').send({ code: totp(setup.body.secret) });
-      if (enabled.status !== 200) throw new Error(`two-step enable failed: ${enabled.status} ${JSON.stringify(enabled.body)}`);
-      return { secret: setup.body.secret, recoveryCodes: enabled.body.recoveryCodes };
-    },
-    /** A code from the authenticator app `steps` 30-second steps from now (each code is accepted once, so later sign-ins use a later step). */
-    twoStepCode: (secret, steps = 0) => totp(secret, Date.now() + steps * 30_000),
     /** A plain account given a staff role, signed in with the emailed code so its staff tools work. */
     async staff(role) {
       const p = await ctx.register();

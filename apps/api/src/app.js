@@ -63,9 +63,9 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
     // Page renders from our own web server skip the per-address limit (they carry every visitor's page loads).
     global: limiter({ windowMs: 60_000, limit: 300, store: store('global'), skip: (req) => isInternalRequest(req, config.internalKey) }),
     auth: limiter({ windowMs: 15 * 60_000, limit: 30, store: store('auth') }),
-    // Two-step codes have their own budget, so typing a few wrong codes doesn't also block signing in; each attempt
-    // and each account have stricter limits of their own (modules/auth.js).
-    twoStep: limiter({ windowMs: 15 * 60_000, limit: 40, store: store('two-step') }),
+    // Emailed sign-in codes have their own budget (about two per sign-in), so typing a few wrong codes doesn't also
+    // block signing in; each code (5 tries) and each account (10 wrong in 15 minutes) have stricter limits (modules/auth.js).
+    twoStep: limiter({ windowMs: 15 * 60_000, limit: 60, store: store('two-step') }),
     // New accounts per address per hour. The sign-up form has to say when an email is already registered, so this keeps
     // anyone from using it to check addresses in bulk (an office signing up its whole team still fits).
     register: limiter({ windowMs: 60 * 60_000, limit: config.registrationsPerHour ?? 20, store: store('register') }),

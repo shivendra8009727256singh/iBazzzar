@@ -257,3 +257,9 @@ simultaneous orders (per customer and overall limit), saved order equals the cou
 - Staff sessions from before this (no code) keep no staff powers; the console shows "Please sign in again". Staff can't set up an authenticator app; customers still can (optional, unchanged).
 - **Production now refuses to start without `MAIL_PROVIDER=smtp` and `SMTP_URL`**, since nobody could sign in to the console otherwise. `MAIL_PROVIDER=file` (development and browser tests only) writes emails to `MAIL_FILE`.
 - Migration `202612070001_email_sign_in_codes` (additive: three columns on `mfa_challenges`). Tests: `tests/two-step-staff.test.js` rewritten for email codes; browser tests read codes from the e2e mail file.
+
+## Email sign-in codes for every account; authenticator app removed — 2026-12-07
+- Every sign-in (customers, business buyers, sellers, staff and the Admin) is now the password and then the 6-digit code emailed to the account. Entering it also confirms the email address. Sessions: 7 days for customers, business buyers and sellers; 12 hours for staff and the Admin.
+- The authenticator app is gone: setup/enable/disable/recovery-code routes, the Profile & security setup (now a short "On · email code" card), the Admin's "Reset two-step" action and `lib/totp.js` / `qrcode` are removed. The old database columns and the `recovery_codes` table are left in place, unused (removing them would delete data; a later migration can drop them).
+- Per-address limit on code checks raised from 40 to 60 per 15 minutes (each sign-in now needs one); per-code (5) and per-account (10 in 15 minutes) limits unchanged.
+- Tests: `tests/sign-in-codes.test.js` and `tests/sign-in-codes-limits.test.js` replace the two-step tests.

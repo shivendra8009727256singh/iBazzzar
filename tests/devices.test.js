@@ -15,6 +15,9 @@ afterAll(async () => { await ctx?.close(); });
 async function signIn(email, ua, agent = ctx.agent()) {
   const res = await agent.raw.post('/api/auth/login').set('Origin', 'http://127.0.0.1:3000').set('User-Agent', ua).send({ email, password: PASSWORD });
   expect(res.status).toBe(200);
+  // Then the code from the email, from the same browser.
+  const ok = await agent.raw.post('/api/auth/two-step/verify').set('Origin', 'http://127.0.0.1:3000').set('User-Agent', ua).send({ challenge: res.body.challenge, code: ctx.emailCode(email) });
+  expect(ok.status).toBe(200);
   return agent;
 }
 const alerts = (userId) => ctx.prisma.emailOutbox.findMany({ where: { userId, kind: 'security.new-sign-in' } });

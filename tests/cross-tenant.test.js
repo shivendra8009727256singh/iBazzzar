@@ -142,8 +142,7 @@ describe('account hardening', () => {
     await ctx.signInWithEmailCode(agent, '/api/auth/login', staff.email);
     const [staffSession] = await ctx.prisma.session.findMany({ where: { userId: staff.user.id }, orderBy: { createdAt: 'desc' }, take: 1 });
     expect(staffSession.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(12 * 3_600_000 + 60_000);
-    const shopper = await ctx.agent().post('/api/auth/login').send({ email: A.customer.email, password: 'Correct horse battery 9' });
-    expect(shopper.status).toBe(200);
+    await ctx.login(A.customer.email);
     const [shopperSession] = await ctx.prisma.session.findMany({ where: { userId: A.customer.user.id }, orderBy: { createdAt: 'desc' }, take: 1 });
     expect(shopperSession.expiresAt.getTime() - Date.now()).toBeGreaterThan(6 * 86_400_000);
   });

@@ -9,7 +9,7 @@ import { formatDateTime } from '@/lib/format';
 import { useSession } from '@/components/providers';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, PageHeader, Spinner, useFormErrors } from '@/components/ui';
 import { PrivacySection } from '@/components/privacy-section';
-import { TwoStepSection } from '@/components/two-step';
+import { SignInProtection } from '@/components/two-step';
 
 type Device = { id: string; current: boolean; userAgent: string | null; createdAt: string; lastSeenAt: string };
 
@@ -75,7 +75,7 @@ export default function ProfilePage() {
           <Field label="New password" error={errors.field('newPassword')} hint="At least 12 characters. Other devices will be signed out."><Input type="password" autoComplete="new-password" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} /></Field>
           <Button className="justify-self-start" loading={busy === 'password'} onClick={changePassword}>Update password</Button>
         </section>
-        <TwoStepSection />
+        {user && <SignInProtection email={user.email} />}
         <section id="devices" className="card card-pad max-w-2xl scroll-mt-32">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg">Signed-in devices</h2>

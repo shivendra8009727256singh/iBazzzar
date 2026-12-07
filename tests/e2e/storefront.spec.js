@@ -256,6 +256,9 @@ test('a shopper signing in normally lands in their account, with no console erro
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
   await page.locator('input[autocomplete="current-password"]').fill('Quiet river morning 55');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // Every sign-in: the code emailed to the account.
+  await expect(page.getByText(/We’ve emailed a 6-digit code to/)).toBeVisible();
+  await enterEmailCode(page, email);
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByRole('heading', { name: /Hello, Login/ })).toBeVisible();
   expect(errors.filter((e) => !/favicon/.test(e))).toEqual([]);

@@ -113,7 +113,10 @@ describe('Staff permissions', () => {
 
   it('a stale cookie from an older build does not hide a fresh session', async () => {
     const { email } = await ctx.register();
-    const login = await ctx.agent().post('/api/auth/login').send({ email, password: 'Correct horse battery 9' });
+    const agent = ctx.agent();
+    const first = await agent.post('/api/auth/login').send({ email, password: 'Correct horse battery 9' });
+    // The session cookie is set once the emailed code is entered.
+    const login = await agent.post('/api/auth/two-step/verify').send({ challenge: first.body.challenge, code: ctx.emailCode(email) });
     const fresh = login.headers['set-cookie'].find((c) => c.startsWith('ib_session=') && !c.startsWith('ib_session=;')).split(';')[0];
     // The browser sends the more specific Path=/api cookie first.
     const res = await request(ctx.app).get('/api/auth/me').set('Cookie', `ib_session=${'b'.repeat(64)}; ${fresh}`);

@@ -5,7 +5,7 @@
 //   ADMIN_PASSWORD=<at least 16 characters>
 //
 // Usage: npm run admin:create        (or: node scripts/create-admin.mjs)
-//        npm run admin:create -- --reset-two-step   (also clears any old authenticator-app setup and pending sign-in codes)
+//        npm run admin:create -- --reset-two-step   (also clears pending sign-in codes)
 // Safe to run again: it updates the password to the current .env value and unlocks the account.
 // The Admin signs in at /admin/login. Registration and the admin console can never grant this role.
 import { config as loadEnv } from 'dotenv';
@@ -51,7 +51,7 @@ try {
     await tx.userRole.deleteMany({ where: { userId: user.id, role: { not: 'ADMIN' } } });
     await tx.userRole.upsert({ where: { userId_role: { userId: user.id, role: 'ADMIN' } }, create: { userId: user.id, role: 'ADMIN' }, update: {} });
     await tx.session.deleteMany({ where: { userId: user.id } });
-    // The Admin signs in with a code sent by email; a reset also clears any old authenticator-app setup.
+    // The Admin signs in with a code sent by email; a reset clears pending codes (and data from the old authenticator app).
     if (resetTwoStep) {
       await tx.user.update({ where: { id: user.id }, data: { totpSecretEnc: null, totpEnabledAt: null, totpLastStep: null } });
       await tx.recoveryCode.deleteMany({ where: { userId: user.id } });
@@ -65,7 +65,7 @@ try {
 
   console.log(`\n✓ Admin ${result.created ? 'created' : 'updated'}: ${email}`);
   if (result.revoked.length) console.log(`  Admin role removed from: ${result.revoked.join(', ')}`);
-  if (resetTwoStep) console.log('  Old authenticator-app setup and pending sign-in codes were cleared.');
+  if (resetTwoStep) console.log('  Pending sign-in codes were cleared.');
   console.log(`  Sign in at /admin/login with the email and password from .env, then the 6-digit code emailed to ${email}.\n`);
 } finally {
   await prisma.$disconnect();

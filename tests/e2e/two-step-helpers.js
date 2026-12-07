@@ -1,12 +1,9 @@
-// Sign-in helpers for browser tests. The Admin and staff sign in with their password and then a 6-digit code emailed to
-// them; the e2e stack writes every email to MAIL_FILE (one JSON line each), so specs read the code from there.
+// Sign-in helpers for browser tests. Every sign-in is the password and then a 6-digit code emailed to the account; the
+// e2e stack writes every email to MAIL_FILE (one JSON line each), so specs read the code from there.
 import fs from 'node:fs';
 import { expect } from '@playwright/test';
-import { totp } from '../../apps/api/src/lib/totp.js';
 
-export { totp };
-
-/** Turns a customer's authenticator app off, so a spec starts from a known state whatever ran before it. */
+/** Clears an account's pending sign-in codes (and old authenticator-app data), so a spec starts from a known state. */
 export async function resetTwoStep(db, email) {
   await db.query(`DELETE FROM recovery_codes WHERE "userId" = (SELECT id FROM users WHERE email = $1)`, [email]);
   await db.query(`DELETE FROM mfa_challenges WHERE "userId" = (SELECT id FROM users WHERE email = $1)`, [email]);

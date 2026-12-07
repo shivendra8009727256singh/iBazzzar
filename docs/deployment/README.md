@@ -11,7 +11,7 @@ Nothing has been deployed. Production deployment, DNS changes and live payments 
 | PostgreSQL | 16+, UTF-8, `pg_trgm` | Managed (Aiven, RDS, Neon, Supabase). Daily backups + point-in-time recovery. |
 | Redis | 7, optional | Shares rate limits between API instances. Without it each instance limits on its own. |
 | Object storage | S3-compatible | Product photos and documents (`STORAGE_DRIVER=s3`). Put a CDN in front via `S3_PUBLIC_URL`. |
-| Email | SMTP | Admin and staff sign-in codes, verification, password reset. `MAIL_PROVIDER=smtp`, `SMTP_URL`. **Required**: without it nobody can sign in to the console. |
+| Email | SMTP | Sign-in codes for every account, verification, password reset. `MAIL_PROVIDER=smtp`, `SMTP_URL`. **Required**: without it nobody can sign in. |
 
 Needs two Node.js apps (web and API). Suitable: a VPS/VM with Docker (`infra/compose.production.yaml`), a platform such as
 Render/Railway/Fly.io/AWS, or a cPanel host with "Setup Node.js App" (Node 22.12+), terminal access and PostgreSQL.
@@ -78,10 +78,11 @@ script (it protects seller bank account numbers).
 6. Admin: set `ADMIN_EMAIL` / `ADMIN_PASSWORD` (16+ random characters) in the server's secret store and run
    `npm run admin:create` once (re-run it to rotate the password). Sign in at `/admin/login` (12-hour sessions). Only one
    account ever holds the role; the script removes it from any other account.
-   **Two-step sign-in by email:** after the password, the Admin and every staff account get a 6-digit code at their
-   email address (valid 10 minutes, "send a new code" after a minute, at most 5 per sign-in). Send a test sign-in
-   before launch and check the code arrives (and not in spam): set up SPF/DKIM for `MAIL_FROM`'s domain. Customers can
-   still turn on an authenticator app in Profile & security; the Admin resets a customer's lost phone from People.
+   **Two-step sign-in by email, for everyone:** after the password, every account (customers, business buyers,
+   sellers, staff and the Admin) gets a 6-digit code at its email address (valid 10 minutes, "send a new code" after
+   a minute, at most 5 per sign-in). There is no authenticator app. Send a test sign-in before launch and check the
+   code arrives quickly (and not in spam): set up SPF/DKIM for `MAIL_FROM`'s domain, and use a provider that can send
+   your daily sign-ins (Gmail allows about 500 emails a day; use Zoho, SES or similar for a live shop).
 
 Rollback: redeploy the previous image. Migrations are additive; if one must be undone, restore the backup taken in step 2.
 

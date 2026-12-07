@@ -35,7 +35,7 @@ function LoginForm() {
     setBusy(true); errors.clear();
     try {
       const res = await post<{ user?: User; mfaRequired?: boolean } & Partial<SignInChallenge>>('/auth/login', { email, password });
-      if (res.mfaRequired && res.challenge) { setChallenge({ challenge: res.challenge, method: res.method ?? 'app', sentTo: res.sentTo, expiresInMinutes: res.expiresInMinutes, resendInSeconds: res.resendInSeconds }); setBusy(false); return; }
+      if (res.mfaRequired && res.challenge) { setChallenge({ challenge: res.challenge, sentTo: res.sentTo, expiresInMinutes: res.expiresInMinutes, resendInSeconds: res.resendInSeconds }); setBusy(false); return; }
       if (res.user) await finish(res.user);
     } catch (err) { errors.set(err); setBusy(false); }
   };

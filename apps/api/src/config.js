@@ -79,8 +79,8 @@ export function loadConfig(env = process.env) {
     if (e.DEMO_PAYMENTS === 'true') throw new Error('DEMO_PAYMENTS cannot be enabled in production');
     if (!e.INTERNAL_API_KEY) throw new Error('INTERNAL_API_KEY is required in production (the same value for the API and the web app)');
     if (!e.APP_ENCRYPTION_KEY) throw new Error('APP_ENCRYPTION_KEY is required in production');
-    // The Admin and staff sign in with a code sent by email, so production needs real email.
-    if (e.MAIL_PROVIDER !== 'smtp') throw new Error('Configure MAIL_PROVIDER=smtp and SMTP_URL in production: the Admin and staff sign in with a code sent by email');
+    // Every sign-in needs a code sent by email, so production needs real email.
+    if (e.MAIL_PROVIDER !== 'smtp') throw new Error('Configure MAIL_PROVIDER=smtp and SMTP_URL in production: every sign-in needs a code sent by email');
     if (!e.WEB_ORIGIN.startsWith('https://')) throw new Error('WEB_ORIGIN must use https in production');
   }
   if (e.MAIL_PROVIDER === 'smtp' && !e.SMTP_URL) throw new Error('SMTP_URL is required when MAIL_PROVIDER=smtp');

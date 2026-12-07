@@ -62,7 +62,7 @@ ${actionUrl ? `<a href="${esc(actionUrl)}" style="display:inline-block;backgroun
 }
 
 /**
- * The sign-in code email for the Admin and staff: the 6-digit code large and easy to copy, how long it lasts, where the
+ * The sign-in code email (every account): the 6-digit code large and easy to copy, how long it lasts, where the
  * sign-in came from, and a clear "never share it" warning. Returns { subject, text, html }.
  */
 export function signInCodeEmail({ name, code, minutes, device, ip, when, console: consoleName = 'Admin console' }) {
@@ -103,7 +103,7 @@ export function signInCodeEmail({ name, code, minutes, device, ip, when, console
     Didn’t try to sign in? Someone has your password: change it now and tell the IBazzzar team.
   </td></tr></table>
 </td></tr>
-<tr><td style="padding:20px 28px 28px;font-size:12px;color:#66766D;line-height:1.6">This is an automatic security email from IBazzzar. You get one every time your account signs in to the ${esc(consoleName)}.</td></tr>
+<tr><td style="padding:20px 28px 28px;font-size:12px;color:#66766D;line-height:1.6">This is an automatic security email from IBazzzar. You get one every time someone signs in to your account with your password.</td></tr>
 </table>
 <p style="font-size:11px;color:#8A968F;margin:16px 0 0">© IBazzzar · Intelligent Digital Mall</p>
 </td></tr></table></body></html>`;

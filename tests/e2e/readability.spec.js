@@ -63,7 +63,7 @@ async function check(page, label, report) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${label.replace(/\W+/g, '-')}.png` });
 }
 
-test('text is readable on every page and every two-step screen', async ({ browser, baseURL }) => {
+test('text is readable on every page and every sign-in code screen', async ({ browser, baseURL }) => {
   test.setTimeout(600_000);
   const report = [];
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -107,7 +107,7 @@ test('text is readable on every page and every two-step screen', async ({ browse
     await admin.getByRole('button', { name: 'Sign in again' }).click();
     await expect(admin).toHaveURL(/\/admin\/login/);
 
-    // A shopper: account pages, and the two-step section of Profile & security opened for setup.
+    // A shopper: account pages, the email-code sign-in screen, and the sign-in protection card in Profile & security.
     const shopperCtx = await browser.newContext({ extraHTTPHeaders: headers });
     const email = `read-${unique()}@example.test`;
     expect((await shopperCtx.request.post('/api/auth/register', { data: { accountType: 'customer', name: 'Read Check', email, phone: phone(), password: PASSWORD, acceptTerms: true } })).status()).toBe(201);
@@ -117,10 +117,16 @@ test('text is readable on every page and every two-step screen', async ({ browse
       await check(shopper, `shopper ${path}`, report);
     }
     await shopper.goto('/account/profile');
-    await shopper.locator('#two-step').getByRole('button', { name: 'Turn on' }).click();
-    await shopper.getByRole('button', { name: 'Set up two-step sign-in' }).click();
-    await expect(shopper.getByRole('img', { name: 'QR code for your authenticator app' })).toBeVisible();
-    await check(shopper, 'shopper profile two-step setup', report);
+    await expect(shopper.locator('#two-step').getByText('On · email code')).toBeVisible();
+    await expect(shopper.getByText(/authenticator/i)).toHaveCount(0);
+    await shopperCtx.clearCookies();
+    await shopper.goto('/login');
+    await shopper.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+    await shopper.locator('input[autocomplete="current-password"]').fill(PASSWORD);
+    await shopper.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(shopper.getByLabel('Code from your email')).toBeVisible();
+    await check(shopper, 'shopper email code step', report);
+    await enterEmailCode(shopper, email);
 
     // Business and seller areas.
     const bizCtx = await browser.newContext({ extraHTTPHeaders: headers });
