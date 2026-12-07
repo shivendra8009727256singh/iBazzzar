@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { resetTwoStep, setUpTwoStepInBrowser } from './two-step-helpers.js';
+import { resetTwoStep, enterEmailCode } from './two-step-helpers.js';
 
 const SHOTS = process.env.E2E_SHOTS;
 
@@ -23,7 +23,7 @@ test('a brand logo and description added in the console appear on the site, and 
     await page.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.ADMIN_EMAIL);
     await page.locator('input[autocomplete="current-password"]').fill(process.env.ADMIN_PASSWORD);
     await page.getByRole('button', { name: /Sign in to the console/ }).click();
-    await setUpTwoStepInBrowser(page);
+    await enterEmailCode(page);
 
     // Console: edit the brand, upload a logo, write a description.
     await page.goto(`/admin/brands?q=${encodeURIComponent(brand.name)}`);

@@ -1,8 +1,8 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Copy, Download, KeyRound, ShieldCheck, Smartphone } from 'lucide-react';
+import { Copy, Download, KeyRound, Mail, ShieldCheck, Smartphone } from 'lucide-react';
 import { ApiError, api, post } from '@/lib/api';
 import type { User } from '@/lib/types';
 import { formatDate } from '@/lib/format';
@@ -10,20 +10,33 @@ import { Alert, Badge, Button, Checkbox, Field, Input, useFormErrors } from './u
 
 const digitsOnly = (v: string) => v.replace(/\D/g, '').slice(0, 6);
 
+/** What the password step answers when a code is needed. */
+export type SignInChallenge = { challenge: string; method: 'email' | 'app'; sentTo?: string; expiresInMinutes?: number; resendInSeconds?: number };
+
 /**
- * Second step of signing in. `challenge` comes from the password step. Calls onRestart when the attempt has expired or
- * used up its tries, so the page can ask for the password again.
+ * Second step of signing in: the 6-digit code emailed to the Admin and staff, or the authenticator-app code (or a
+ * recovery code) for accounts that turned the app on. Calls onRestart when the attempt has expired or used up its tries,
+ * so the page can ask for the password again.
  */
-export function TwoStepCodeForm({ challenge, onDone, onRestart }: { challenge: string; onDone: (user: User) => void; onRestart: (message: string) => void }) {
+export function TwoStepCodeForm({ challenge: ch, onDone, onRestart }: { challenge: SignInChallenge; onDone: (user: User) => void; onRestart: (message: string) => void }) {
+  const byEmail = ch.method === 'email';
   const [code, setCode] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState(ch.sentTo);
+  const [wait, setWait] = useState(ch.resendInSeconds ?? 60);
+  const [resending, setResending] = useState(false);
   const errors = useFormErrors();
+  useEffect(() => {
+    if (!byEmail || wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [byEmail, wait]);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); errors.clear();
     try {
-      const { user } = await post<{ user: User }>('/auth/two-step/verify', recovery ? { challenge, recoveryCode: code } : { challenge, code });
+      const { user } = await post<{ user: User }>('/auth/two-step/verify', recovery ? { challenge: ch.challenge, recoveryCode: code } : { challenge: ch.challenge, code });
       onDone(user);
     } catch (err) {
       setBusy(false);
@@ -32,22 +45,47 @@ export function TwoStepCodeForm({ challenge, onDone, onRestart }: { challenge: s
       setCode('');
     }
   };
+  const resend = async () => {
+    setResending(true); errors.clear();
+    try {
+      const r = await post<{ sentTo: string; resendInSeconds: number }>('/auth/two-step/resend', { challenge: ch.challenge });
+      setSentTo(r.sentTo); setWait(r.resendInSeconds); setCode('');
+      toast.success('A new code is on its way. The old one no longer works.');
+    } catch (err) {
+      if (err instanceof ApiError && err.fields.challenge === 'restart') return onRestart(err.message);
+      if (err instanceof ApiError && err.fields.resendInSeconds) setWait(Number(err.fields.resendInSeconds));
+      errors.set(err);
+    } finally { setResending(false); }
+  };
   return (
     <form onSubmit={submit} className="grid gap-4" noValidate>
       <div className="flex items-start gap-3 rounded-xl bg-mint/60 p-3 text-sm">
-        <Smartphone size={18} className="mt-0.5 shrink-0 text-forest" />
-        <p>{recovery ? 'Enter one of the recovery codes you saved when you turned on two-step sign-in. Each code works once.' : 'Open your authenticator app and enter the 6-digit code for IBazzzar.'}</p>
+        {byEmail ? <Mail size={18} className="mt-0.5 shrink-0 text-forest" /> : <Smartphone size={18} className="mt-0.5 shrink-0 text-forest" />}
+        <p>
+          {byEmail
+            ? <>We’ve emailed a 6-digit code to <strong className="break-all">{sentTo}</strong>. It works for {ch.expiresInMinutes ?? 10} minutes. Check your spam folder if you don’t see it.</>
+            : recovery ? 'Enter one of the recovery codes you saved when you turned on two-step sign-in. Each code works once.' : 'Open your authenticator app and enter the 6-digit code for IBazzzar.'}
+        </p>
       </div>
       {errors.message && <Alert>{errors.message}</Alert>}
-      <Field label={recovery ? 'Recovery code' : 'Code from your app'} error={errors.field('code')}>
+      <Field label={byEmail ? 'Code from your email' : recovery ? 'Recovery code' : 'Code from your app'} error={errors.field('code')}>
         {recovery
           ? <Input autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="abcd-efgh" value={code} onChange={(e) => setCode(e.target.value.slice(0, 20))} autoFocus />
           : <Input inputMode="numeric" autoComplete="one-time-code" placeholder="123456" className="text-center text-xl tracking-[0.4em] tabular-nums" value={code} onChange={(e) => setCode(digitsOnly(e.target.value))} autoFocus />}
       </Field>
       <Button size="lg" loading={busy} disabled={recovery ? code.trim().length < 8 : code.length !== 6}>Verify and sign in</Button>
-      <button type="button" className="link text-sm justify-self-start" onClick={() => { setRecovery(!recovery); setCode(''); errors.clear(); }}>
-        {recovery ? 'Use the code from my app instead' : 'Lost your phone? Use a recovery code'}
-      </button>
+      {byEmail ? (
+        <p className="text-sm text-muted">
+          Didn’t get it?{' '}
+          {wait > 0
+            ? <span>You can ask for a new code in <strong className="tabular-nums text-ink">{wait}s</strong>.</span>
+            : <button type="button" className="link" disabled={resending} onClick={resend}>{resending ? 'Sending…' : 'Send a new code'}</button>}
+        </p>
+      ) : (
+        <button type="button" className="link text-sm justify-self-start" onClick={() => { setRecovery(!recovery); setCode(''); errors.clear(); }}>
+          {recovery ? 'Use the code from my app instead' : 'Lost your phone? Use a recovery code'}
+        </button>
+      )}
     </form>
   );
 }
@@ -126,7 +164,7 @@ export function TwoStepSetup({ onEnabled }: { onEnabled: () => void }) {
   );
 }
 
-type Status = { enabled: boolean; enabledAt: string | null; required: boolean; recoveryCodesLeft: number };
+type Status = { enabled: boolean; enabledAt: string | null; required: boolean; emailCodes?: boolean; recoveryCodesLeft: number };
 
 /** Profile & security section: status, set up, new recovery codes, turn off (not for staff, who must keep it). */
 export function TwoStepSection() {
@@ -138,6 +176,16 @@ export function TwoStepSection() {
   const [busy, setBusy] = useState(false);
   const errors = useFormErrors();
   if (!data) return null;
+  // Staff and the Admin: a code by email at every sign-in, nothing to set up.
+  if (data.emailCodes) return (
+    <section id="two-step" className="card card-pad grid gap-3 max-w-2xl scroll-mt-32">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg flex items-center gap-2"><KeyRound size={18} />Two-step sign-in</h2>
+        <Badge tone="success">On · email code</Badge>
+      </div>
+      <p className="text-sm text-muted">Your account has staff access, so every sign-in needs your password and a 6-digit code we email to you. There’s nothing to set up.</p>
+    </section>
+  );
   const reset = () => { setMode('idle'); setCode(''); setPassword(''); setCodes(null); errors.clear(); refetch(); };
   const renew = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); errors.clear();

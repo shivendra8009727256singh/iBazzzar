@@ -2,7 +2,7 @@
 // Pages a staff role may not use must say so politely instead of breaking.
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { resetTwoStep, setUpTwoStepViaApi } from './two-step-helpers.js';
+import { resetTwoStep, signInAdminViaApi, signInViaApi } from './two-step-helpers.js';
 
 const unique = () => Math.random().toString(36).slice(2, 8);
 const phone = () => `9${String(Math.floor(100000000 + Math.random() * 899999999))}`;
@@ -99,18 +99,15 @@ test('every role can open every page of its area without errors', async ({ brows
     // Staff roles open every console section; sections outside their role must show a notice, not break.
     const adminCtx = await browser.newContext({ extraHTTPHeaders: headers });
     await resetTwoStep(db, process.env.ADMIN_EMAIL);
-    const signedIn = await adminCtx.request.post('/api/auth/admin/login', { data: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } });
-    expect(signedIn.status()).toBe(200);
-    // Staff tools need two-step sign-in.
-    await setUpTwoStepViaApi(adminCtx.request);
+    // Staff tools need the code emailed at sign-in.
+    await signInAdminViaApi(adminCtx.request);
     const staff = { ADMIN: adminCtx };
     for (const role of ['OPERATIONS', 'FINANCE', 'SUPPORT']) {
       const p = await register({ accountType: 'customer' });
       await db.query(`INSERT INTO user_roles ("userId", role) VALUES ($1, $2)`, [p.id, role]);
       // A role change takes effect at the next sign-in.
       await p.ctx.request.post('/api/auth/logout');
-      expect((await p.ctx.request.post('/api/auth/login', { data: { email: p.email, password: PASSWORD } })).status()).toBe(200);
-      await setUpTwoStepViaApi(p.ctx.request);
+      await signInViaApi(p.ctx.request, '/api/auth/login', p.email, PASSWORD);
       staff[role] = p.ctx;
     }
     for (const [role, ctx] of Object.entries(staff)) {

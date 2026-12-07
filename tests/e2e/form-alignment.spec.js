@@ -2,7 +2,7 @@
 // button placed in the same row sits level with the inputs. Checked on the forms of every area.
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { resetTwoStep, setUpTwoStepViaApi } from './two-step-helpers.js';
+import { resetTwoStep, signInAdminViaApi } from './two-step-helpers.js';
 
 const TOLERANCE = 2; // px
 const unique = () => Math.random().toString(36).slice(2, 8);
@@ -128,8 +128,7 @@ test('fields placed side by side line up on every form', async ({ browser, baseU
     // The console: every section, with its "new" forms opened where there is one.
     await resetTwoStep(db, process.env.ADMIN_EMAIL);
     const adminCtx = await browser.newContext({ extraHTTPHeaders: headers });
-    expect((await adminCtx.request.post('/api/auth/admin/login', { data: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).status()).toBe(200);
-    await setUpTwoStepViaApi(adminCtx.request);
+    await signInAdminViaApi(adminCtx.request);
     const admin = await adminCtx.newPage();
     for (const section of ['settings', 'cms', 'coupons', 'promotions', 'notifications', 'emails', 'staff', 'categories', 'brands', 'products', 'inventory', 'orders', 'customers', 'organizations', 'sellers', 'shipping', 'returns', 'payments', 'refunds', 'finance', 'reports', 'audit', 'media', 'support', 'b2b', 'analytics', 'store', 'store/settings', 'store/products/new']) {
       await admin.goto(`/admin/${section}`);

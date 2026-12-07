@@ -11,7 +11,7 @@ import {
 import { api, post } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { useSession } from '@/components/providers';
-import { Alert, Spinner } from '@/components/ui';
+import { Alert, Button, Spinner } from '@/components/ui';
 import { GlobalSearch } from '@/components/admin/kit';
 import { BrandLoader } from '@/components/brand-loader';
 import { Logo, LogoMark } from '@/components/logo';
@@ -22,7 +22,6 @@ import * as X2 from '@/components/admin/platform';
 import { OwnStore } from '@/components/admin/own-store';
 import { AnalyticsPage } from '@/components/admin/insights';
 import { Dashboard } from '@/components/admin/dashboard';
-import { TwoStepSetup } from '@/components/two-step';
 
 type Item = { id: string; label: string; icon: typeof Users; cap: string; group: string };
 const ITEMS: Item[] = [
@@ -154,18 +153,21 @@ function UserMenu({ name, email, role, onSignOut }: { name: string; email: strin
   );
 }
 
-/** Shown to staff whose session hasn't passed two-step sign-in: set it up (first time) or sign in again with the code. */
-function TwoStepGate({ enabled, onEnabled }: { enabled: boolean; onEnabled: () => void }) {
+/** Shown to staff whose session didn't pass the emailed sign-in code (one from before email codes): sign in again. */
+function TwoStepGate({ isAdmin }: { isAdmin: boolean }) {
+  const qc = useQueryClient();
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const again = async () => { setBusy(true); await post('/auth/logout'); qc.clear(); router.push(isAdmin ? '/admin/login' : '/login?portal=staff&next=/admin'); };
   return (
     <div className="min-h-[calc(100vh-140px)] surface-emerald flex items-center justify-center px-4 py-12">
       <div className="card card-pad w-full max-w-xl grid gap-4">
         <div className="flex items-center gap-3">
           <span className="size-10 rounded-xl bg-emerald text-gold-light grid place-items-center"><Shield size={20} /></span>
-          <div><h1 className="text-2xl">Two-step sign-in required</h1><p className="text-sm text-muted">Staff tools open only after you confirm a code from your phone.</p></div>
+          <div><h1 className="text-2xl">Please sign in again</h1><p className="text-sm text-muted">Staff tools open only after you enter the 6-digit code we email you at sign-in.</p></div>
         </div>
-        {enabled
-          ? <><Alert tone="info">This session started before two-step sign-in. Sign out and sign in again with your code.</Alert><Link href="/login?portal=staff&next=/admin" className="btn btn-primary justify-self-start">Sign in again</Link></>
-          : <TwoStepSetup onEnabled={onEnabled} />}
+        <Alert tone="info">This session started without the emailed code. Sign in again: after your password, we’ll email you a code.</Alert>
+        <Button className="justify-self-start" loading={busy} onClick={again}>Sign in again</Button>
       </div>
     </div>
   );
@@ -188,7 +190,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
   if (loading || !user) return <BrandLoader fullScreen size="lg" label="Checking staff access" />;
   if (!user.staffRole) return <div className="container-page py-20 text-center"><h1 className="text-3xl">Staff only</h1><p className="text-muted mt-2">This console is for IBazzzar staff. Your account doesn’t have a staff role.</p><Link href="/" className="btn btn-primary mt-6">Back to the store</Link></div>;
   // Staff tools need two-step sign-in. Until this session has it, the console shows only the setup.
-  if (user.mfaRequired) return <TwoStepGate enabled={!!user.mfaEnabled} onEnabled={() => qc.invalidateQueries()} />;
+  if (user.mfaRequired) return <TwoStepGate isAdmin={user.roles.includes('ADMIN')} />;
   if (meta.error) return <div className="container-page py-20"><Alert>{(meta.error as Error).message}</Alert></div>;
   if (!meta.data) return <BrandLoader fullScreen size="lg" label="Loading your permissions" />;
 

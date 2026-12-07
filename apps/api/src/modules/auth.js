@@ -4,14 +4,14 @@ import {
   accountRegisterSchema, loginSchema, passwordChangeSchema, passwordResetSchema, contextSchema,
   businessProfileSchema, sellerProfileSchema,
 } from '../../../../packages/validation/src/index.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import QRCode from 'qrcode';
 import { hashPassword, verifyPassword, sha256, randomToken, DUMMY_HASH, encrypt, decrypt } from '../lib/security.js';
 import { newSecret, verifyTotp, otpauthUrl, base32Encode } from '../lib/totp.js';
 import { audit } from '../lib/audit.js';
 import { slugify } from '../lib/http.js';
 import { transaction } from '../lib/db.js';
-import { emailHtml } from '../integrations/mailer.js';
+import { emailHtml, signInCodeEmail } from '../integrations/mailer.js';
 import { notifyCustomer } from '../lib/email.js';
 import { deviceName } from '../../../../packages/shared/src/index.js';
 import {
@@ -24,6 +24,10 @@ export const LOCK_MINUTES = 15;
 /** Two-step sign-in: minutes to enter the code after the password, wrong codes allowed, backup codes issued. */
 export const MFA_CHALLENGE_MINUTES = 5;
 export const MFA_MAX_ATTEMPTS = 5;
+/** Admin and staff: a 6-digit code by email at every sign-in. It lasts EMAIL_CODE_MINUTES; "send again" waits RESEND_SECONDS. */
+export const EMAIL_CODE_MINUTES = 10;
+export const EMAIL_CODE_RESEND_SECONDS = 60;
+export const EMAIL_CODE_MAX_SENDS = 5;
 /** Wrong codes allowed per account within LOCK_MINUTES before the account is locked for LOCK_MINUTES. */
 export const MFA_ACCOUNT_LIMIT = 10;
 export const RECOVERY_CODES = 10;
@@ -136,18 +140,50 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     return session;
   };
 
+  /** s***@gmail.com: enough for the person to recognise their inbox, not enough to learn the address. */
+  const maskEmail = (email) => {
+    const [local, domain] = email.split('@');
+    return `${local.slice(0, Math.min(2, local.length - 1) || 1)}${'*'.repeat(Math.max(3, local.length - 2))}@${domain}`;
+  };
+  const codeHashFor = (challengeId, code) => sha256(`${challengeId}:${code}`);
+  /** A fresh 6-digit code for the challenge, stored only as a hash, and emailed straight away (not through the outbox). */
+  const sendSignInCode = async (req, challengeId, user, { admin }) => {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await prisma.mfaChallenge.update({ where: { id: challengeId }, data: { codeHash: codeHashFor(challengeId, code), codeSentAt: new Date(), codeSends: { increment: 1 } } });
+    const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const mail = signInCodeEmail({ name: user.name, code, minutes: EMAIL_CODE_MINUTES, device: deviceName(req.get('user-agent') ?? ''), ip: req.ip, when, console: admin ? 'Admin console' : 'IBazzzar staff console' });
+    await mailer.send({ to: user.email, ...mail });
+  };
+
   /**
    * After a correct password: accounts with two-step sign-in get a short-lived challenge to answer with their code
    * (no session yet); everyone else is signed in. Staff and the Admin get 12-hour sessions; staff without two-step
    * sign-in are signed in but hold no staff powers until they set it up (see loadSession).
    */
   const afterPassword = async (req, res, user, { admin = false } = {}) => {
+    // The Admin and staff always get a one-time code by email (whatever else the account has set up).
+    if (admin || user.roles.length) {
+      if (!mailer.configured) throw new DomainError('Sign-in codes can’t be emailed: email isn’t set up on this server. Ask the developer to configure MAIL_PROVIDER and SMTP_URL.', 503);
+      const token = randomToken();
+      const id = sha256(token);
+      await prisma.mfaChallenge.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
+      await prisma.mfaChallenge.create({ data: { id, userId: user.id, admin, expiresAt: new Date(Date.now() + EMAIL_CODE_MINUTES * 60_000) } });
+      try {
+        await sendSignInCode(req, id, user, { admin });
+      } catch (error) {
+        await prisma.mfaChallenge.deleteMany({ where: { id } });
+        req.log?.error({ err: error }, 'Sign-in code email failed');
+        throw new DomainError('We couldn’t send your sign-in code. Please try again in a minute.', 503);
+      }
+      await audit(prisma, { actorId: user.id, action: 'user.password-accepted', entityType: 'user', entityId: user.id, ip: req.ip, metadata: { awaiting: 'email code' } });
+      return res.json({ mfaRequired: true, method: 'email', challenge: token, sentTo: maskEmail(user.email), expiresInMinutes: EMAIL_CODE_MINUTES, resendInSeconds: EMAIL_CODE_RESEND_SECONDS });
+    }
     if (user.totpEnabledAt) {
       const token = randomToken();
       await prisma.mfaChallenge.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
       await prisma.mfaChallenge.create({ data: { id: sha256(token), userId: user.id, admin, expiresAt: new Date(Date.now() + MFA_CHALLENGE_MINUTES * 60_000) } });
       await audit(prisma, { actorId: user.id, action: 'user.password-accepted', entityType: 'user', entityId: user.id, ip: req.ip, metadata: { awaiting: 'two-step code' } });
-      return res.json({ mfaRequired: true, challenge: token });
+      return res.json({ mfaRequired: true, method: 'app', challenge: token });
     }
     const session = await startSession(req, res, user.id, admin || user.roles.length ? { hours: ADMIN_SESSION_HOURS } : {});
     await audit(prisma, { actorId: user.id, action: admin ? 'admin.signed-in' : 'user.signed-in', entityType: 'user', entityId: user.id, ip: req.ip });
@@ -277,11 +313,13 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
 
   app.get('/api/auth/two-step', requireAuth, async (req, res) => {
     const left = req.user.totpEnabledAt ? await prisma.recoveryCode.count({ where: { userId: req.user.id, usedAt: null } }) : 0;
-    res.json({ enabled: Boolean(req.user.totpEnabledAt), enabledAt: req.user.totpEnabledAt, required: isStaffUser(req.user), recoveryCodesLeft: left });
+    // Staff and the Admin get a code by email at every sign-in instead; the app is for everyone else, and optional.
+    res.json({ enabled: Boolean(req.user.totpEnabledAt), enabledAt: req.user.totpEnabledAt, required: false, emailCodes: isStaffUser(req.user), recoveryCodesLeft: left });
   });
 
   /** Starts setup: a new secret for the authenticator app (shown as a QR code). It takes effect once a code is confirmed. */
   app.post('/api/auth/two-step/setup', requireAuth, async (req, res) => {
+    if (isStaffUser(req.user)) throw new DomainError('Staff accounts get a sign-in code by email every time, so they don’t use an authenticator app.', 409);
     if (req.user.totpEnabledAt) throw new DomainError('Two-step sign-in is already on', 409);
     const secret = newSecret();
     await prisma.user.update({ where: { id: req.user.id }, data: { totpSecretEnc: encrypt(secret, config.encryptionKey), totpLastStep: null } });
@@ -352,8 +390,16 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       if (!ch) return { restart: true };
       if (ch.expiresAt <= new Date()) { await tx.mfaChallenge.delete({ where: { id } }); return { restart: true }; }
       const user = await lockUser(tx, ch.userId);
-      if (!user || user.status !== 'ACTIVE' || !user.totpEnabledAt) { await tx.mfaChallenge.delete({ where: { id } }); return { restart: true }; }
-      const via = await checkSecondFactor(tx, user, input.recoveryCode ? { recoveryCode: input.recoveryCode } : { code: input.code });
+      const byEmail = Boolean(ch.codeHash);
+      if (!user || user.status !== 'ACTIVE' || (!byEmail && !user.totpEnabledAt)) { await tx.mfaChallenge.delete({ where: { id } }); return { restart: true }; }
+      let via = null;
+      if (byEmail) {
+        // Emailed codes only (no recovery codes); compared in constant time.
+        const given = /^\d{6}$/.test(input.code ?? '') ? Buffer.from(codeHashFor(id, input.code)) : null;
+        if (given && timingSafeEqual(given, Buffer.from(ch.codeHash))) via = 'email';
+      } else {
+        via = await checkSecondFactor(tx, user, input.recoveryCode ? { recoveryCode: input.recoveryCode } : { code: input.code });
+      }
       if (!via) {
         const attempts = ch.attempts + 1;
         if (attempts >= MFA_MAX_ATTEMPTS) await tx.mfaChallenge.delete({ where: { id } });
@@ -387,6 +433,27 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       await notifyCustomer(prisma, user.id, { kind: 'security.recovery-code-used', title: 'A recovery code was used to sign in', body: `${left} recovery code${left === 1 ? '' : 's'} left. If this wasn’t you, change your password and contact IBazzzar support.`, link: '/account/profile' });
     }
     res.json({ user: await me(user.id, session) });
+  });
+
+  /** "Send the code again" on the email step: a new code replaces the old one, at most once a minute and 5 times. */
+  app.post('/api/auth/two-step/resend', limits.twoStep, async (req, res) => {
+    const { challenge } = z.object({ challenge: z.string().regex(/^[a-f0-9]{64}$/) }).parse(req.body);
+    const id = sha256(challenge);
+    const ch = await prisma.mfaChallenge.findUnique({ where: { id }, include: { user: true } });
+    if (!ch || ch.expiresAt <= new Date() || ch.user.status !== 'ACTIVE') throw new DomainError('Your sign-in timed out. Enter your password again.', 401, { challenge: 'restart' });
+    if (!ch.codeHash) throw new DomainError('This sign-in uses your authenticator app', 409);
+    const wait = Math.ceil((ch.codeSentAt.getTime() + EMAIL_CODE_RESEND_SECONDS * 1000 - Date.now()) / 1000);
+    if (wait > 0) throw new DomainError(`Please wait ${wait} seconds before asking for another code.`, 429, { resendInSeconds: String(wait) });
+    if (ch.codeSends >= EMAIL_CODE_MAX_SENDS) throw new DomainError('Too many codes sent. Enter your password again.', 429, { challenge: 'restart' });
+    await prisma.mfaChallenge.update({ where: { id }, data: { expiresAt: new Date(Date.now() + EMAIL_CODE_MINUTES * 60_000) } });
+    try {
+      await sendSignInCode(req, id, ch.user, { admin: ch.admin });
+    } catch (error) {
+      req.log?.error({ err: error }, 'Sign-in code email failed');
+      throw new DomainError('We couldn’t send your sign-in code. Please try again in a minute.', 503);
+    }
+    await audit(prisma, { actorId: ch.userId, action: 'user.sign-in-code-resent', entityType: 'user', entityId: ch.userId, ip: req.ip });
+    res.json({ ok: true, sentTo: maskEmail(ch.user.email), expiresInMinutes: EMAIL_CODE_MINUTES, resendInSeconds: EMAIL_CODE_RESEND_SECONDS });
   });
 
   app.post('/api/auth/logout', async (req, res) => {

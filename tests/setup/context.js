@@ -36,13 +36,22 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
   if (demo) await seedDemo(prisma);
 
   const mails = [];
+  // Tests can switch email off (configured = false) or make sending fail (failNext = true).
+  const mailer = {
+    configured: true, provider: 'test', failNext: false,
+    async send(m) {
+      if (mailer.failNext) { mailer.failNext = false; throw new Error('SMTP connection refused'); }
+      mails.push(m);
+      return { delivered: true };
+    },
+  };
   const files = new Map();
   const config = {
     origin: ORIGIN, production: false, demoPayments: payments === 'demo', encryptionKey: 'a'.repeat(64), trustProxy, registrationsPerHour,
   };
   const app = createApp({
     prisma, config,
-    mailer: { configured: true, provider: 'test', send: async (m) => { mails.push(m); return { delivered: true }; } },
+    mailer,
     storage: {
       driver: 'memory',
       async put(data, contentType, { private: isPrivate = false } = {}) { const key = `${randomUUID()}.${contentType === 'application/pdf' ? 'pdf' : 'webp'}`; files.set(key, data); return { key, url: isPrivate ? 'private' : `/api/media/${key}` }; },
@@ -54,7 +63,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
   });
 
   const ctx = {
-    prisma, app, mails, files, config,
+    prisma, app, mails, mailer, files, config,
     agent: () => {
       const a = request.agent(app);
       const wrap = (method) => (url) => a[method](url).set('Origin', ORIGIN);
@@ -75,11 +84,23 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
       if (await prisma.user.findUnique({ where: { email: ADMIN_EMAIL } })) throw new Error('admin() can only be called once per context');
       const user = await prisma.user.create({ data: { name: 'Founder', email: ADMIN_EMAIL, passwordHash: await hashPassword(ADMIN_PASSWORD), emailVerifiedAt: new Date(), roles: { create: { role: 'ADMIN' } } } });
       const agent = ctx.agent();
-      const res = await agent.post('/api/auth/admin/login').send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
-      if (res.status !== 200) throw new Error(`admin login failed: ${res.status} ${JSON.stringify(res.body)}`);
-      // Staff tools need two-step sign-in; the Admin sets it up on first sign-in, as in production.
-      const { secret } = await ctx.enableTwoStep(agent);
-      return { agent, user: { ...res.body.user, id: user.id }, email: ADMIN_EMAIL, secret };
+      // Password, then the 6-digit code emailed to the Admin, as in production.
+      const signedIn = await ctx.signInWithEmailCode(agent, '/api/auth/admin/login', ADMIN_EMAIL, ADMIN_PASSWORD);
+      return { agent, user: { ...signedIn.user, id: user.id }, email: ADMIN_EMAIL };
+    },
+    /** The 6-digit sign-in code in the latest email sent to this address. */
+    emailCode(email) {
+      const mail = mails.filter((m) => m.to === email && /is your IBazzzar sign-in code$/.test(m.subject)).at(-1);
+      if (!mail) throw new Error(`no sign-in code emailed to ${email}`);
+      return mail.subject.slice(0, 6);
+    },
+    /** Staff and the Admin: password, then the code from the email. Returns the signed-in user. */
+    async signInWithEmailCode(agent, path, email, password = 'Correct horse battery 9') {
+      const res = await agent.post(path).send({ email, password });
+      if (res.status !== 200 || res.body.method !== 'email') throw new Error(`sign-in did not ask for an email code: ${res.status} ${JSON.stringify(res.body)}`);
+      const ok = await agent.post('/api/auth/two-step/verify').send({ challenge: res.body.challenge, code: ctx.emailCode(email) });
+      if (ok.status !== 200) throw new Error(`email code not accepted: ${ok.status} ${JSON.stringify(ok.body)}`);
+      return ok.body.user;
     },
     /** Sets up two-step sign-in for the signed-in agent, as the authenticator-app screens do. Returns the secret and recovery codes. */
     async enableTwoStep(agent) {
@@ -91,15 +112,13 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
     },
     /** A code from the authenticator app `steps` 30-second steps from now (each code is accepted once, so later sign-ins use a later step). */
     twoStepCode: (secret, steps = 0) => totp(secret, Date.now() + steps * 30_000),
-    /** A plain account given a staff role, signed in, with two-step sign-in set up so its staff tools work. */
+    /** A plain account given a staff role, signed in with the emailed code so its staff tools work. */
     async staff(role) {
       const p = await ctx.register();
       await prisma.user.update({ where: { id: p.user.id }, data: { roles: { create: { role } } } });
       const agent = ctx.agent();
-      const res = await agent.post('/api/auth/login').send({ email: p.email, password: 'Correct horse battery 9' });
-      if (res.status !== 200) throw new Error(`staff login failed: ${res.status}`);
-      const { secret } = await ctx.enableTwoStep(agent);
-      return { ...p, agent, secret };
+      await ctx.signInWithEmailCode(agent, '/api/auth/login', p.email);
+      return { ...p, agent };
     },
     /** The invited person confirms their email (as they would from the link) and accepts every invitation waiting for them. */
     async acceptInvitations(member) {

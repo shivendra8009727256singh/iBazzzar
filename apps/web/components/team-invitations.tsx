@@ -20,6 +20,8 @@ export function MyInvitations() {
     try {
       await post(`/account/invitations/${inv.id}/${action}`);
       toast.success(action === 'accept' ? `You joined ${inv.team}` : 'Invitation declined');
+      // The answered invitation leaves the list at once; the rest refreshes in the background.
+      qc.setQueryData<{ invitations: MyInvitation[]; emailConfirmed: boolean }>(['my-invitations'], (d) => d && { ...d, invitations: d.invitations.filter((i) => i.id !== inv.id) });
       // Joining changes which business and store workspaces this account can open.
       await qc.invalidateQueries();
       refetch();

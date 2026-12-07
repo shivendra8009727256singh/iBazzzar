@@ -69,6 +69,11 @@ beforeAll(async () => {
     const agent = ctx.agent();
     const res = await agent.post('/api/auth/login').send({ email, password: PASSWORD });
     if (res.status !== 200) throw new Error(`login ${email}: ${res.status}`);
+    // Staff: the second step is the 6-digit code emailed to them.
+    if (res.body.method === 'email') {
+      const ok = await agent.post('/api/auth/two-step/verify').send({ challenge: res.body.challenge, code: ctx.emailCode(email) });
+      if (ok.status !== 200) throw new Error(`email code ${email}: ${ok.status}`);
+    }
     return agent;
   };
   const person = async (label) => {
@@ -107,8 +112,6 @@ beforeAll(async () => {
     if (a.kind === 'staff' && a.user) await ctx.prisma.user.update({ where: { id: a.user.id }, data: { roles: { create: { role: a.role } } } });
   }
   for (const a of Object.values(actors)) if (!a.agent) a.agent = await signIn(a.user.email);
-  // Staff tools need two-step sign-in (the Admin's is set up by ctx.admin()).
-  for (const a of Object.values(actors)) if (a.kind === 'staff' && a.role !== 'ADMIN') await ctx.enableTwoStep(a.agent);
   // IBazzzar's own store exists, so the /api/admin/store handlers really run (not just answer "set it up first").
   const setup = await actors.ADMIN.agent.post('/api/admin/own-store/setup').send({
     name: 'Matrix Own Store', description: 'The platform store used by the role matrix test.', legalName: 'Matrix Private Limited', businessType: 'PRIVATE_LIMITED',

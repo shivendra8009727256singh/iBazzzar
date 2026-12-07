@@ -139,7 +139,7 @@ describe('account hardening', () => {
     const staff = await ctx.register();
     await ctx.prisma.user.update({ where: { id: staff.user.id }, data: { roles: { create: { role: 'FINANCE' } } } });
     const agent = ctx.agent();
-    expect((await agent.post('/api/auth/login').send({ email: staff.email, password: 'Correct horse battery 9' })).status).toBe(200);
+    await ctx.signInWithEmailCode(agent, '/api/auth/login', staff.email);
     const [staffSession] = await ctx.prisma.session.findMany({ where: { userId: staff.user.id }, orderBy: { createdAt: 'desc' }, take: 1 });
     expect(staffSession.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(12 * 3_600_000 + 60_000);
     const shopper = await ctx.agent().post('/api/auth/login').send({ email: A.customer.email, password: 'Correct horse battery 9' });

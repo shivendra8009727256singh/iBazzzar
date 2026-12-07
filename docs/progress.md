@@ -250,3 +250,10 @@ simultaneous orders (per customer and overall limit), saved order equals the cou
 - **Purchase cost** per product (optional) is copied onto each order line; **Profit** shows sales, GST, net sales, cost, gross profit and refunds by month, with CSV. Courier and gateway fees are not included.
 - Migration `202612040002_own_store` (additive). Tests: `tests/own-store.test.js` (10), `tests/e2e/own-store.spec.js`; role matrix now covers both mounts of the store routes.
 - Note: "Instamart" is a registered brand of another company; check the store name with a lawyer before launch (it can be changed in Store settings).
+
+## Admin and staff sign in with a code by email — 2026-12-07
+- The authenticator app is replaced, for the Admin and staff, by a **6-digit code emailed at every sign-in** (nodemailer, sent straight away rather than through the outbox). Branded email: the code in large digits, 10-minute validity, which console, device, time and IP, and a "never share it" warning.
+- Codes are random (`crypto.randomInt`), stored only as a hash, compared in constant time and work once. 5 tries per code; 10 wrong codes in 15 minutes lock the account (unchanged). "Send a new code" after 60 seconds, at most 5 emails per sign-in; a new code replaces the old one. If the email can't be sent, sign-in says so and nothing is left half-done.
+- Staff sessions from before this (no code) keep no staff powers; the console shows "Please sign in again". Staff can't set up an authenticator app; customers still can (optional, unchanged).
+- **Production now refuses to start without `MAIL_PROVIDER=smtp` and `SMTP_URL`**, since nobody could sign in to the console otherwise. `MAIL_PROVIDER=file` (development and browser tests only) writes emails to `MAIL_FILE`.
+- Migration `202612070001_email_sign_in_codes` (additive: three columns on `mfa_challenges`). Tests: `tests/two-step-staff.test.js` rewritten for email codes; browser tests read codes from the e2e mail file.

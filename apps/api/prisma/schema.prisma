@@ -338,6 +338,10 @@ model MfaChallenge {
   userId    String   @db.Uuid
   admin     Boolean  @default(false)
   attempts  Int      @default(0)
+  /// Email sign-in code (Admin and staff): sha256 of "<challenge id>:<code>". Null for authenticator-app challenges.
+  codeHash   String?
+  codeSentAt DateTime? @db.Timestamptz(3)
+  codeSends  Int       @default(0)
   expiresAt DateTime @db.Timestamptz(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

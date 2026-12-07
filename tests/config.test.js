@@ -50,9 +50,16 @@ describe('Allowed site addresses (origin check)', () => {
   });
 
   it('in production allows only WEB_ORIGIN plus ALLOWED_ORIGINS, with no localhost twin', () => {
-    const prod = { ...db, NODE_ENV: 'production', APP_ENCRYPTION_KEY: 'a'.repeat(64), INTERNAL_API_KEY: 'k'.repeat(48), MAIL_PROVIDER: 'none' };
+    const prod = { ...db, NODE_ENV: 'production', APP_ENCRYPTION_KEY: 'a'.repeat(64), INTERNAL_API_KEY: 'k'.repeat(48), MAIL_PROVIDER: 'smtp', SMTP_URL: 'smtp://user:pass@smtp.example.test:587' };
     expect(loadConfig({ ...prod, WEB_ORIGIN: 'https://ibazzzar.com', ALLOWED_ORIGINS: 'https://www.ibazzzar.com, https://ibazzzar.vercel.app/' }).allowedOrigins)
       .toEqual(['https://ibazzzar.com', 'https://www.ibazzzar.com', 'https://ibazzzar.vercel.app']);
     expect(() => loadConfig({ ...prod, WEB_ORIGIN: 'https://ibazzzar.com', ALLOWED_ORIGINS: 'not a url' })).toThrow(/ALLOWED_ORIGINS/);
+  });
+
+  it('production needs real email (SMTP): the Admin and staff sign in with an emailed code', () => {
+    const prod = { ...db, NODE_ENV: 'production', APP_ENCRYPTION_KEY: 'a'.repeat(64), INTERNAL_API_KEY: 'k'.repeat(48), WEB_ORIGIN: 'https://ibazzzar.com' };
+    for (const provider of ['none', 'console', 'file']) expect(() => loadConfig({ ...prod, MAIL_PROVIDER: provider })).toThrow(/MAIL_PROVIDER=smtp/);
+    expect(() => loadConfig({ ...prod, MAIL_PROVIDER: 'smtp' })).toThrow(/SMTP_URL/);
+    expect(loadConfig({ ...prod, MAIL_PROVIDER: 'smtp', SMTP_URL: 'smtp://u:p@smtp.example.test:587' }).mail.provider).toBe('smtp');
   });
 });

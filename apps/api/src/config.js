@@ -24,7 +24,9 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
-  MAIL_PROVIDER: z.enum(['console', 'smtp', 'none']).default('console'),
+  // file: development and browser tests only; each email is appended as one JSON line to MAIL_FILE.
+  MAIL_PROVIDER: z.enum(['console', 'smtp', 'none', 'file']).default('console'),
+  MAIL_FILE: z.string().default('.local/mail.jsonl'),
   MAIL_FROM: z.string().default('IBazzzar <no-reply@ibazzzar.com>'),
   SMTP_URL: z.string().optional(),
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
@@ -77,7 +79,8 @@ export function loadConfig(env = process.env) {
     if (e.DEMO_PAYMENTS === 'true') throw new Error('DEMO_PAYMENTS cannot be enabled in production');
     if (!e.INTERNAL_API_KEY) throw new Error('INTERNAL_API_KEY is required in production (the same value for the API and the web app)');
     if (!e.APP_ENCRYPTION_KEY) throw new Error('APP_ENCRYPTION_KEY is required in production');
-    if (e.MAIL_PROVIDER === 'console') throw new Error('Configure MAIL_PROVIDER=smtp (or none) in production');
+    // The Admin and staff sign in with a code sent by email, so production needs real email.
+    if (e.MAIL_PROVIDER !== 'smtp') throw new Error('Configure MAIL_PROVIDER=smtp and SMTP_URL in production: the Admin and staff sign in with a code sent by email');
     if (!e.WEB_ORIGIN.startsWith('https://')) throw new Error('WEB_ORIGIN must use https in production');
   }
   if (e.MAIL_PROVIDER === 'smtp' && !e.SMTP_URL) throw new Error('SMTP_URL is required when MAIL_PROVIDER=smtp');
@@ -100,7 +103,7 @@ export function loadConfig(env = process.env) {
     encryptionKey: e.APP_ENCRYPTION_KEY ?? '0'.repeat(63) + '1',
     demoPayments: e.DEMO_PAYMENTS === 'true',
     payments: { keyId: e.RAZORPAY_KEY_ID, keySecret: e.RAZORPAY_KEY_SECRET, webhookSecret: e.RAZORPAY_WEBHOOK_SECRET },
-    mail: { provider: e.MAIL_PROVIDER, from: e.MAIL_FROM, smtpUrl: e.SMTP_URL },
+    mail: { provider: e.MAIL_PROVIDER, from: e.MAIL_FROM, smtpUrl: e.SMTP_URL, file: e.MAIL_FILE },
     storage: {
       driver: e.STORAGE_DRIVER, mediaDir: e.MEDIA_DIR,
       s3: { bucket: e.S3_BUCKET, region: e.S3_REGION, endpoint: e.S3_ENDPOINT, accessKeyId: e.S3_ACCESS_KEY_ID, secretAccessKey: e.S3_SECRET_ACCESS_KEY, publicUrl: e.S3_PUBLIC_URL },

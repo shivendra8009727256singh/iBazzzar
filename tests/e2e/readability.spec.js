@@ -3,7 +3,7 @@
 // white card). Covers public pages, the Admin's two-step screens, the console, and the shopper, business and seller areas.
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
-import { resetTwoStep, totp } from './two-step-helpers.js';
+import { resetTwoStep, emailCode, enterEmailCode } from './two-step-helpers.js';
 
 const MIN_CONTRAST = 3;
 const SHOTS = process.env.E2E_SHOTS;
@@ -77,7 +77,8 @@ test('text is readable on every page and every two-step screen', async ({ browse
       await check(guest, `guest ${path}`, report);
     }
 
-    // The Admin: password, the setup screen, the QR step, recovery codes, the console; then sign out and the code step.
+    // The Admin: password, the emailed-code screen (and a wrong code), the console; then a session from before email
+    // codes sees the "sign in again" screen.
     await resetTwoStep(db, process.env.ADMIN_EMAIL);
     const adminCtx = await browser.newContext();
     const admin = await adminCtx.newPage();
@@ -85,40 +86,26 @@ test('text is readable on every page and every two-step screen', async ({ browse
     await admin.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.ADMIN_EMAIL);
     await admin.locator('input[autocomplete="current-password"]').fill(process.env.ADMIN_PASSWORD);
     await admin.getByRole('button', { name: /Sign in to the console/ }).click();
-    await expect(admin.getByRole('heading', { name: 'Two-step sign-in required' })).toBeVisible();
-    await check(admin, 'admin two-step required', report);
-    await admin.getByRole('button', { name: 'Set up two-step sign-in' }).click();
-    await expect(admin.getByRole('img', { name: 'QR code for your authenticator app' })).toBeVisible();
-    await check(admin, 'admin two-step QR', report);
-    const secret = (await admin.locator('code').first().textContent()).replace(/\s/g, '');
-    await admin.getByLabel('Code from your app').fill(totp(secret));
-    await admin.getByRole('button', { name: 'Turn on two-step sign-in' }).click();
-    await expect(admin.getByText('Save your recovery codes now')).toBeVisible();
-    await check(admin, 'admin recovery codes', report);
-    await admin.getByLabel('I have saved these codes somewhere safe').check();
-    await admin.getByRole('button', { name: 'Done' }).click();
+    await expect(admin.getByLabel('Code from your email')).toBeVisible();
+    await expect(admin.getByText(/We’ve emailed a 6-digit code to/)).toBeVisible();
+    await expect(admin.getByText(/You can ask for a new code in/)).toBeVisible();
+    await check(admin, 'admin email code step', report);
+    await admin.getByLabel('Code from your email').fill('000000' === await emailCode(process.env.ADMIN_EMAIL) ? '111111' : '000000');
+    await admin.getByRole('button', { name: 'Verify and sign in' }).click();
+    await expect(admin.getByText(/That code isn’t right/)).toBeVisible();
+    await check(admin, 'admin wrong code', report);
+    await enterEmailCode(admin);
     await expect(admin.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
     for (const section of ['', 'orders', 'customers', 'products', 'finance', 'settings', 'staff', 'store', 'store/settings', 'store/products/new', 'store/profit']) {
       await admin.goto(`/admin/${section}`);
       await check(admin, `admin console /${section}`, report);
     }
-    await adminCtx.clearCookies();
-    await admin.goto('/admin/login');
-    await admin.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.ADMIN_EMAIL);
-    await admin.locator('input[autocomplete="current-password"]').fill(process.env.ADMIN_PASSWORD);
-    await admin.getByRole('button', { name: /Sign in to the console/ }).click();
-    await expect(admin.getByLabel('Code from your app')).toBeVisible();
-    await check(admin, 'admin code step', report);
-    await admin.getByRole('button', { name: 'Lost your phone? Use a recovery code' }).click();
-    await check(admin, 'admin recovery-code step', report);
-    await admin.getByRole('button', { name: 'Use the code from my app instead' }).click();
-    await admin.getByLabel('Code from your app').fill('000000');
-    await admin.getByRole('button', { name: 'Verify and sign in' }).click();
-    await expect(admin.getByText(/That code isn’t right/)).toBeVisible();
-    await check(admin, 'admin wrong code', report);
-    await admin.getByLabel('Code from your app').fill(totp(secret, Date.now() + 30_000));
-    await admin.getByRole('button', { name: 'Verify and sign in' }).click();
-    await expect(admin.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
+    await db.query(`UPDATE sessions SET "mfaVerifiedAt" = NULL WHERE "userId" = (SELECT id FROM users WHERE email = $1)`, [process.env.ADMIN_EMAIL]);
+    await admin.goto('/admin');
+    await expect(admin.getByRole('heading', { name: 'Please sign in again' })).toBeVisible();
+    await check(admin, 'admin sign in again', report);
+    await admin.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(admin).toHaveURL(/\/admin\/login/);
 
     // A shopper: account pages, and the two-step section of Profile & security opened for setup.
     const shopperCtx = await browser.newContext({ extraHTTPHeaders: headers });

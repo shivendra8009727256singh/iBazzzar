@@ -126,15 +126,13 @@ describe('Staff permissions', () => {
     const agentUser = await ctx.register();
     expect((await admin.agent.put(`/api/admin/users/${agentUser.user.id}/roles`).send({ roles: ['SUPPORT'] })).status).toBe(200);
     // Role changes sign the person out, so they sign in again.
+    // The password alone doesn't sign staff in: it asks for the code emailed to them.
     const support = ctx.agent();
-    await support.post('/api/auth/login').send({ email: agentUser.email, password: 'Correct horse battery 9' });
-    // Staff tools stay off until two-step sign-in is set up.
-    const blocked = await support.get('/api/support/queue');
-    expect(blocked.status).toBe(403);
-    expect(blocked.body.fields).toEqual({ twoStep: 'required' });
-    expect((await support.get('/api/auth/me')).body.user).toMatchObject({ staffRole: 'SUPPORT', mfaRequired: true, mfaEnabled: false });
-    await ctx.enableTwoStep(support);
-    expect((await support.get('/api/auth/me')).body.user).toMatchObject({ mfaRequired: false, mfaEnabled: true });
+    const first = await support.post('/api/auth/login').send({ email: agentUser.email, password: 'Correct horse battery 9' });
+    expect(first.body).toMatchObject({ mfaRequired: true, method: 'email' });
+    expect((await support.get('/api/support/queue')).status).toBe(401);
+    expect((await support.post('/api/auth/two-step/verify').send({ challenge: first.body.challenge, code: ctx.emailCode(agentUser.email) })).status).toBe(200);
+    expect((await support.get('/api/auth/me')).body.user).toMatchObject({ staffRole: 'SUPPORT', mfaRequired: false });
     expect((await support.get('/api/support/queue')).status).toBe(200);
     expect((await support.get('/api/admin/finance')).status).toBe(403);
     expect((await support.get('/api/admin/dashboard')).status).toBe(403);

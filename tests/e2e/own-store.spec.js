@@ -4,7 +4,7 @@
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { resetTwoStep, setUpTwoStepInBrowser } from './two-step-helpers.js';
+import { resetTwoStep, enterEmailCode } from './two-step-helpers.js';
 
 const SHOTS = process.env.E2E_SHOTS;
 
@@ -24,7 +24,7 @@ test('the Admin runs IBazzzar’s own store from the console', async ({ browser 
     await page.getByRole('textbox', { name: 'Email', exact: true }).fill(process.env.ADMIN_EMAIL);
     await page.locator('input[autocomplete="current-password"]').fill(process.env.ADMIN_PASSWORD);
     await page.getByRole('button', { name: /Sign in to the console/ }).click();
-    await setUpTwoStepInBrowser(page);
+    await enterEmailCode(page);
 
     // Setup.
     await page.goto('/admin/store');

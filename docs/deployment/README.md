@@ -11,7 +11,7 @@ Nothing has been deployed. Production deployment, DNS changes and live payments 
 | PostgreSQL | 16+, UTF-8, `pg_trgm` | Managed (Aiven, RDS, Neon, Supabase). Daily backups + point-in-time recovery. |
 | Redis | 7, optional | Shares rate limits between API instances. Without it each instance limits on its own. |
 | Object storage | S3-compatible | Product photos and documents (`STORAGE_DRIVER=s3`). Put a CDN in front via `S3_PUBLIC_URL`. |
-| Email | SMTP | Verification, password reset. `MAIL_PROVIDER=smtp`, `SMTP_URL`. |
+| Email | SMTP | Admin and staff sign-in codes, verification, password reset. `MAIL_PROVIDER=smtp`, `SMTP_URL`. **Required**: without it nobody can sign in to the console. |
 
 Needs two Node.js apps (web and API). Suitable: a VPS/VM with Docker (`infra/compose.production.yaml`), a platform such as
 Render/Railway/Fly.io/AWS, or a cPanel host with "Setup Node.js App" (Node 22.12+), terminal access and PostgreSQL.
@@ -42,7 +42,7 @@ runs a job by hand.
 ## Environment
 
 Copy `.env.example` to `.env` and fill every value. Production refuses to start if: `NODE_ENV=production` with
-`DEMO_PAYMENTS=true`, a missing `APP_ENCRYPTION_KEY`, `MAIL_PROVIDER=console`, a non-https `WEB_ORIGIN`, or any Razorpay key
+`DEMO_PAYMENTS=true`, a missing `APP_ENCRYPTION_KEY`, `MAIL_PROVIDER` other than `smtp` (or no `SMTP_URL`), a non-https `WEB_ORIGIN`, or any Razorpay key
 that is not `rzp_test_…` (live keys stay blocked until live payments are approved — remove that check deliberately then).
 
 `REGISTRATIONS_PER_HOUR` (default 20) caps new accounts per visitor address per hour. The sign-up form must say when an
@@ -78,9 +78,10 @@ script (it protects seller bank account numbers).
 6. Admin: set `ADMIN_EMAIL` / `ADMIN_PASSWORD` (16+ random characters) in the server's secret store and run
    `npm run admin:create` once (re-run it to rotate the password). Sign in at `/admin/login` (12-hour sessions). Only one
    account ever holds the role; the script removes it from any other account.
-   On first sign-in the console asks the Admin to set up **two-step sign-in** (authenticator app); every staff
-   account must do the same before its tools work. Lost phone: the Admin resets a staff member from People → Reset
-   two-step; the Admin's own account is reset with `npm run admin:create -- --reset-two-step` on the server.
+   **Two-step sign-in by email:** after the password, the Admin and every staff account get a 6-digit code at their
+   email address (valid 10 minutes, "send a new code" after a minute, at most 5 per sign-in). Send a test sign-in
+   before launch and check the code arrives (and not in spam): set up SPF/DKIM for `MAIL_FROM`'s domain. Customers can
+   still turn on an authenticator app in Profile & security; the Admin resets a customer's lost phone from People.
 
 Rollback: redeploy the previous image. Migrations are additive; if one must be undone, restore the backup taken in step 2.
 
@@ -100,7 +101,7 @@ Use a separate database, bucket (and Redis, if used) with Razorpay test keys and
 **Never expose `next start` (port 3000) or the API (port 4000) directly to the internet.** Next.js passes a
 visitor's own `X-Forwarded-For` header on unchanged, so without a proxy in front a visitor could make up their address
 and slip past the per-address limits on sign-in and registration. (Per-account limits — 5 wrong passwords, 10 wrong
-two-step codes — still apply.)
+sign-in codes — still apply.)
 
 - **VPS:** put nginx in front and let the apps listen on 127.0.0.1 only — see `infra/nginx.conf.example`, which overwrites
   the header with the real address. Leave `TRUST_PROXY=0`.

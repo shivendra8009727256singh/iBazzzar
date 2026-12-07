@@ -8,7 +8,7 @@ import { post } from '@/lib/api';
 import { loginDestination } from '@/lib/login-destination';
 import type { User } from '@/lib/types';
 import { AuthShell } from '@/components/auth-shell';
-import { TwoStepCodeForm } from '@/components/two-step';
+import { TwoStepCodeForm, type SignInChallenge } from '@/components/two-step';
 import { Alert, Button, Field, Input, useFormErrors } from '@/components/ui';
 
 function LoginForm() {
@@ -19,7 +19,7 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [challenge, setChallenge] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<SignInChallenge | null>(null);
   const errors = useFormErrors();
   const portal = params.get('portal');
 
@@ -34,8 +34,8 @@ function LoginForm() {
     e.preventDefault();
     setBusy(true); errors.clear();
     try {
-      const res = await post<{ user?: User; mfaRequired?: boolean; challenge?: string }>('/auth/login', { email, password });
-      if (res.mfaRequired && res.challenge) { setChallenge(res.challenge); setBusy(false); return; }
+      const res = await post<{ user?: User; mfaRequired?: boolean } & Partial<SignInChallenge>>('/auth/login', { email, password });
+      if (res.mfaRequired && res.challenge) { setChallenge({ challenge: res.challenge, method: res.method ?? 'app', sentTo: res.sentTo, expiresInMinutes: res.expiresInMinutes, resendInSeconds: res.resendInSeconds }); setBusy(false); return; }
       if (res.user) await finish(res.user);
     } catch (err) { errors.set(err); setBusy(false); }
   };

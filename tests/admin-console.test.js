@@ -209,8 +209,7 @@ describe('Permissions', () => {
     const person = await ctx.register();
     await admin.agent.put(`/api/admin/users/${person.user.id}/roles`).send({ roles: ['SUPPORT'] });
     const support = ctx.agent();
-    await support.post('/api/auth/login').send({ email: person.email, password: 'Correct horse battery 9' });
-    await ctx.enableTwoStep(support);
+    await ctx.signInWithEmailCode(support, '/api/auth/login', person.email);
     expect((await support.get('/api/admin/analytics')).status).toBe(403);
 
     const current = (await admin.agent.get('/api/admin/permissions')).body.matrix;

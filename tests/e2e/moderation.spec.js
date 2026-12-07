@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import pg from 'pg';
 import sharp from 'sharp';
-import { resetTwoStep, setUpTwoStepViaApi } from './two-step-helpers.js';
+import { resetTwoStep, signInAdminViaApi } from './two-step-helpers.js';
 
 const unique = () => Math.random().toString(36).slice(2, 8);
 const phone = () => `9${String(Math.floor(100000000 + Math.random() * 899999999))}`;
@@ -34,8 +34,7 @@ test('a product sent back by the Admin is fixed by the seller and approved', asy
     // The Admin asks for changes from the Moderation page.
     await resetTwoStep(db, process.env.ADMIN_EMAIL);
     const adminCtx = await browser.newContext({ extraHTTPHeaders: { Origin: baseURL } });
-    expect((await adminCtx.request.post('/api/auth/admin/login', { data: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } })).status()).toBe(200);
-    await setUpTwoStepViaApi(adminCtx.request);
+    await signInAdminViaApi(adminCtx.request);
     const admin = await adminCtx.newPage();
     await admin.goto('/admin/moderation');
     const card = admin.locator('article').filter({ hasText: name });
