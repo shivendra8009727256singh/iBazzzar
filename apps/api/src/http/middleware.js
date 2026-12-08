@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { DomainError, staffRoles, orgCan } from '../../../../packages/shared/src/index.js';
 import { sha256 } from '../lib/security.js';
+import { isConnectionUnavailable } from '../lib/db.js';
 import { capabilitiesOf } from '../services/permissions.js';
 
 export const SESSION_COOKIE = 'ib_session';
@@ -188,6 +189,12 @@ export function errorHandler(logger) {
     // Unique constraint races (e.g. two sign-ups with one email at the same moment) become a friendly conflict.
     if (error.code === 'P2002') return res.status(409).json({ error: 'This already exists. Please refresh and try again.' });
     if (error.code === 'P2025') return res.status(404).json({ error: 'That record no longer exists.' });
+    // The database had no free connection even after retries (see lib/db.js): busy, not broken.
+    if (isConnectionUnavailable(error)) {
+      logger?.warn?.({ path: req.path, method: req.method, code: error.code }, 'Database connection unavailable');
+      res.set('Retry-After', '5');
+      return res.status(503).json({ error: 'We’re very busy right now. Please try again in a few seconds.' });
+    }
     // A list asked for with a filter value that doesn't exist (e.g. ?status=WHATEVER): a bad request, not a crash.
     // Only for reads — on a write the same error would point to a bug, so it stays a logged 500.
     const badValue = error.name === 'PrismaClientValidationError' || error.meta?.driverAdapterError?.cause?.originalCode === '22P02';

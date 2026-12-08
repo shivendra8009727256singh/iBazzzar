@@ -58,7 +58,12 @@ when it renders pages, so every visitor's page loads are not counted as one addr
 limit. Production refuses to start without it. With Docker, run compose with `--env-file ../.env` so the web container gets it.
 
 Database pool: `DATABASE_POOL_SIZE` (default 4 for a hosted database, 10 for a local one). Keep it below the plan's
-connection limit minus anything else on the same server (Aiven Startup allows 15, 3 reserved).
+connection limit minus anything else on the same server (Aiven Startup allows 15, 3 reserved). Give IBazzzar its own
+database server in production: another app on the same server can take every free slot (seen in development, where a
+second project held 9 of the 12). Idle connections are returned after 30 seconds. A query that finds no free connection
+is retried three times over about 1.5 seconds; if there is still none the API answers 503 "busy, try again" (logged as
+"Database connection unavailable") rather than failing with a 500. Many of those warnings mean the pool or the plan is
+too small.
 
 Database: only `DATABASE_URL` is needed. Its `sslmode` decides TLS with the usual PostgreSQL meaning: `require` encrypts
 the connection (what managed providers such as Aiven give you), `verify-full` also checks the server certificate against
