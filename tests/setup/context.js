@@ -22,7 +22,9 @@ export const address = { name: 'Asha Rao', phone: '9876543210', line1: '12 Comme
 export const otherStateAddress = { ...address, city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' };
 export const postal = { line1: '12 Commerce Street', city: 'Pune', state: 'Maharashtra', pincode: '411001' };
 
-export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0, registrationsPerHour = 10_000 } = {}) {
+// platformFeePaise: most tests check totals without IBazzzar's platform fee, so it is off unless a test asks for it
+// (the product default is ₹15, see services/settings.js; tests/platform-fee.test.js covers it).
+export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0, registrationsPerHour = 10_000, platformFeePaise = 0 } = {}) {
   const base = inject('databaseBaseUrl');
   const name = `t_${randomUUID().replace(/-/g, '')}`;
   const admin = new pg.Client({ connectionString: `${base}/postgres` });
@@ -33,6 +35,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
   const prisma = createPrisma({ databaseUrl: `${base}/${name}`, poolSize: 15 });
   await seedReference(prisma);
   if (demo) await seedDemo(prisma);
+  await prisma.setting.upsert({ where: { key: 'fees' }, create: { key: 'fees', value: { platformFeePaise } }, update: { value: { platformFeePaise } } });
 
   const mails = [];
   // Tests can switch email off (configured = false) or make sending fail (failNext = true).

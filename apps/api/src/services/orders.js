@@ -51,7 +51,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
     data: {
       number, userId: user.id, organizationId, purchaseOrderId, departmentId, mode: q.mode,
       status: immediate ? 'CONFIRMED' : 'AWAITING_PAYMENT', paymentStatus, paymentMethod, paymentDueAt,
-      subtotalPaise: q.subtotalPaise, discountPaise: q.discountPaise, shippingPaise: q.shippingPaise, codFeePaise: q.codFeePaise,
+      subtotalPaise: q.subtotalPaise, discountPaise: q.discountPaise, shippingPaise: q.shippingPaise, codFeePaise: q.codFeePaise, platformFeePaise: q.platformFeePaise ?? 0,
       taxPaise: q.taxPaise, totalPaise: q.totalPaise, couponCode: q.coupon?.code ?? null,
       shippingAddress: address, billingGstin: billingGstin ?? null, placeOfSupply: stateCode(address.state), demo,
     },
@@ -323,7 +323,10 @@ export async function sellerCancel(tx, sellerOrderId, { storeId, actorId, reason
   await history(tx, so.orderId, 'CANCELLED', { sellerOrderId: so.id, note: `Seller cancelled: ${reason}`, actorId });
   await syncOrderStatus(tx, so.orderId, actorId);
   if (isPaidOnline(order)) {
-    await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise), reason: `Seller cancelled: ${reason}`, returnId: null });
+    // The last parcel of the order: nothing will be delivered, so the platform fee goes back too (if finance says so).
+    const last = order.sellerOrders.every((x) => x.id === so.id || x.status === 'CANCELLED');
+    const fee = last ? await platformFeeBack(tx, order) : 0;
+    await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + fee, reason: withFee(`Seller cancelled: ${reason}`, fee), returnId: null });
   }
   await notifyCustomer(tx, order.userId, { kind: 'parcel.cancelled', title: 'Part of your order was cancelled', body: `The seller couldn’t fulfil part of order ${order.number}: ${reason}.${isPaidOnline(order) ? ' A refund has been initiated.' : ''}`, link: `/account/orders/${order.id}` });
   await audit(tx, { actorId, action: 'fulfilment.cancelled', entityType: 'seller_order', entityId: so.id, metadata: { reason } });
@@ -341,11 +344,14 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
   const live = order.sellerOrders.filter((so) => so.status !== 'CANCELLED');
   if (live.some((so) => !['PENDING', 'PACKED'].includes(so.status))) throw new DomainError('Part of this order has already shipped. You can return it once it’s delivered.', 409);
   const why = reason ? `Cancelled by customer: ${reason}` : 'Cancelled by customer';
-  for (const so of live) {
+  // The whole order is cancelled: the platform fee is refunded with the last parcel (if finance says so).
+  const fee = isPaidOnline(order) ? await platformFeeBack(tx, order) : 0;
+  for (const [i, so] of live.entries()) {
+    const extra = i === live.length - 1 ? fee : 0;
     await restockSellerOrder(tx, order, so.id, 'Customer cancelled');
     await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'CANCELLED' } });
     await history(tx, orderId, 'CANCELLED', { sellerOrderId: so.id, note: why, actorId: ownerId });
-    if (isPaidOnline(order)) await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise), reason: why, returnId: null });
+    if (isPaidOnline(order)) await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + extra, reason: withFee(why, extra), returnId: null });
     await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled by the customer', body: `Order ${order.number} was cancelled before dispatch. Don’t ship it.`, link: '/seller/orders' });
   }
   await syncOrderStatus(tx, orderId, ownerId);
@@ -360,6 +366,14 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
 }
 
 // ───────────── Refunds ─────────────
+
+/** Platform fee to give back when a whole paid order is cancelled before anything ships (Admin → Settings → Platform fee). */
+async function platformFeeBack(tx, order) {
+  const fee = toPaise(order.platformFeePaise ?? 0);
+  if (!fee) return 0;
+  return (await getSetting(tx, 'fees')).refundOnFullCancellation ? fee : 0;
+}
+const withFee = (reason, fee) => (fee ? `${reason} (includes ${money(fee)} platform fee)` : reason);
 
 async function createRefund(tx, { order, sellerOrder, amountPaise, reason, returnId }) {
   const status = order.paymentStatus === 'DEMO_SIMULATED' ? 'DEMO_SIMULATED' : 'PENDING_PROVIDER';

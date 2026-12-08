@@ -19,6 +19,8 @@ const schema = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   // New accounts allowed per visitor address per hour (raise it for a sign-up event on one network).
   REGISTRATIONS_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(20),
+  // Browser tests only: multiplies every per-address rate limit (the whole suite comes from one address). Refused in production.
+  RATE_LIMIT_SCALE: z.coerce.number().int().min(1).max(100).default(1),
   APP_ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'APP_ENCRYPTION_KEY must be 64 hex characters (32 bytes)').optional(),
   DEMO_PAYMENTS: z.enum(['true', 'false']).default('false'),
   RAZORPAY_KEY_ID: z.string().optional(),
@@ -77,6 +79,7 @@ export function loadConfig(env = process.env) {
   }
   if (production) {
     if (e.DEMO_PAYMENTS === 'true') throw new Error('DEMO_PAYMENTS cannot be enabled in production');
+    if (e.RATE_LIMIT_SCALE !== 1) throw new Error('RATE_LIMIT_SCALE is for browser tests only and cannot be used in production');
     if (!e.INTERNAL_API_KEY) throw new Error('INTERNAL_API_KEY is required in production (the same value for the API and the web app)');
     if (!e.APP_ENCRYPTION_KEY) throw new Error('APP_ENCRYPTION_KEY is required in production');
     // Every sign-in needs a code sent by email, so production needs real email.
@@ -99,6 +102,7 @@ export function loadConfig(env = process.env) {
     redisUrl: e.REDIS_URL,
     trustProxy: e.TRUST_PROXY,
     registrationsPerHour: e.REGISTRATIONS_PER_HOUR,
+    rateLimitScale: e.RATE_LIMIT_SCALE,
     // A fixed development key keeps local data readable across restarts; production must supply its own.
     encryptionKey: e.APP_ENCRYPTION_KEY ?? '0'.repeat(63) + '1',
     demoPayments: e.DEMO_PAYMENTS === 'true',

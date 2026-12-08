@@ -27,6 +27,7 @@ export function publicQuote(q) {
     problems: q.problems,
     coupon: q.coupon,
     subtotalPaise: q.subtotalPaise, discountPaise: q.discountPaise, shippingPaise: q.shippingPaise, codFeePaise: q.codFeePaise,
+    platformFeePaise: q.platformFeePaise, platformFee: q.platformFee,
     taxPaise: q.taxPaise, totalPaise: q.totalPaise, serviceable: q.serviceable, payment: q.payment,
     freeShippingThresholdPaise: q.freeShippingThresholdPaise,
   };

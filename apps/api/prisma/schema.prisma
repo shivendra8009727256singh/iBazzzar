@@ -1087,6 +1087,9 @@ model Order {
   discountPaise  Decimal       @default(0) @db.Decimal(14, 0)
   shippingPaise  Decimal       @default(0) @db.Decimal(14, 0)
   codFeePaise    Decimal       @default(0) @db.Decimal(14, 0)
+  /// IBazzzar's own fee for the order (GST-inclusive), copied from Admin → Settings when the order is placed. Not part of
+  /// any seller's earnings.
+  platformFeePaise Decimal     @default(0) @db.Decimal(14, 0)
   taxPaise       Decimal       @default(0) @db.Decimal(14, 0)
   totalPaise     Decimal       @db.Decimal(14, 0)
   couponCode     String?

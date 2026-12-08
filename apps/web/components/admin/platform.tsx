@@ -210,8 +210,40 @@ type Settings = {
   commission: { rateBps: number };
   shipping: { freeShippingThresholdPaise: number; baseShippingPaise: number; perExtraKgPaise: number; codEnabled: boolean; codFeePaise: number; codMaxOrderPaise: number; blockedPincodePrefixes: string[]; codBlockedPincodePrefixes: string[] };
   bank: { accountName: string; accountNumber: string; ifsc: string; bankName: string; note: string };
+  fees: PlatformFees;
   site: Partial<Site> | null;
 };
+type PlatformFees = { platformFeeEnabled: boolean; platformFeePaise: number; chargeBusinessOrders: boolean; refundOnFullCancellation: boolean; platformFeeNote: string };
+
+/** Admin → Settings → Platform fee: IBazzzar's own per-order fee. New orders use it at once; placed orders keep theirs. */
+function PlatformFeeForm({ fees, save }: { fees: PlatformFees; save: (k: string, b: object) => void }) {
+  const [f, setF] = useState({ ...fees, amount: String(fees.platformFeePaise / 100) });
+  const paise = rupeesToPaise(f.amount);
+  const valid = Number.isFinite(paise) && paise >= 0 && paise <= 100_000;
+  return (
+    <section className="card card-pad grid gap-3" aria-labelledby="platform-fee-heading">
+      <div>
+        <h2 id="platform-fee-heading" className="text-lg">Platform fee</h2>
+        <p className="text-sm text-muted">A fixed fee added to every order, shown as “Platform fee” in the price details. It includes GST (18%), is IBazzzar’s own revenue and is never paid to sellers. Changes apply to new orders straight away; orders already placed keep the fee they were placed with.</p>
+      </div>
+      <Checkbox checked={f.platformFeeEnabled} onChange={(e) => setF({ ...f, platformFeeEnabled: e.target.checked })} label="Charge a platform fee" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Fee per order (₹)" hint="Up to ₹1,000. ₹0 is the same as switching it off." error={valid ? undefined : 'Enter an amount from ₹0 to ₹1,000'}>
+          <Input inputMode="decimal" value={f.amount} disabled={!f.platformFeeEnabled} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        </Field>
+        <div className="grid gap-2 content-end pb-1">
+          <Checkbox checked={f.chargeBusinessOrders} disabled={!f.platformFeeEnabled} onChange={(e) => setF({ ...f, chargeBusinessOrders: e.target.checked })} label="Also charge business orders" hint="Orders from agreed quotations never carry it" />
+          <Checkbox checked={f.refundOnFullCancellation} disabled={!f.platformFeeEnabled} onChange={(e) => setF({ ...f, refundOnFullCancellation: e.target.checked })} label="Refund it when a paid order is cancelled in full" hint="Not refunded on returns or part cancellations" />
+        </div>
+      </div>
+      <Field label="Explanation shown to shoppers" hint="Shown when they tap the ⓘ next to “Platform fee”">
+        <Textarea rows={2} maxLength={200} value={f.platformFeeNote} onChange={(e) => setF({ ...f, platformFeeNote: e.target.value })} />
+      </Field>
+      <p className="text-sm rounded-lg bg-mint px-3 py-2">Shoppers will see: <strong>{f.platformFeeEnabled && paise > 0 ? `Platform fee ${formatMoney(paise)}` : 'no platform fee'}</strong>{f.platformFeeEnabled && paise > 0 ? (f.chargeBusinessOrders ? ' on personal and business orders' : ' on personal orders') : ''}.</p>
+      <Button className="justify-self-start" disabled={!valid} onClick={() => save('fees', { platformFeeEnabled: f.platformFeeEnabled, platformFeePaise: paise, chargeBusinessOrders: f.chargeBusinessOrders, refundOnFullCancellation: f.refundOnFullCancellation, platformFeeNote: f.platformFeeNote })}>Save platform fee</Button>
+    </section>
+  );
+}
 export function SettingsPanel({ canFinance }: { canFinance: boolean }) {
   const query = useQuery({ queryKey: ['admin', 'settings'], queryFn: () => api<Settings>('/admin/settings') });
   const save = async (key: string, body: object) => { try { await put(`/admin/settings/${key}`, body); toast.success('Saved'); query.refetch(); } catch (e) { toast.error((e as Error).message); } };
@@ -257,6 +289,7 @@ function SettingsForms({ d, save, canFinance }: { d: Settings; save: (k: string,
       </section>
       {canFinance ? (
         <>
+          <PlatformFeeForm fees={d.fees} save={save} />
           <section className="card card-pad grid gap-3">
             <h2 className="text-lg">Default commission</h2>
             <p className="text-sm text-muted">Categories can override this. Currently {formatMoney(Math.round(100000 * Number(c) / 100))} on a ₹1,000 sale.</p>

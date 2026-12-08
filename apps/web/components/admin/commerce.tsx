@@ -107,7 +107,7 @@ function OrderDrawer({ id, can, onClose }: { id: string; can: Can; onClose: () =
       </>}>
       {error && <Alert>{(error as Error).message}</Alert>}
       {data && o && <>
-        <MiniStats items={[['Total', formatMoney(o.totalPaise)], ['GST', formatMoney(o.taxPaise)], ['Delivery', formatMoney(o.shippingPaise), o.codFeePaise ? `COD fee ${formatMoney(o.codFeePaise)}` : undefined], ['Discount', formatMoney(o.discountPaise)]]} />
+        <MiniStats items={[['Total', formatMoney(o.totalPaise), o.platformFeePaise ? `Platform fee ${formatMoney(o.platformFeePaise)}` : undefined], ['GST', formatMoney(o.taxPaise)], ['Delivery', formatMoney(o.shippingPaise), o.codFeePaise ? `COD fee ${formatMoney(o.codFeePaise)}` : undefined], ['Discount', formatMoney(o.discountPaise)]]} />
         <div className="grid gap-4 md:grid-cols-2">
           <Panel title="Customer">
             <p className="font-semibold"><Link href={`/admin/customers?open=${data.customer.id}`} className="hover:underline">{data.customer.name}</Link></p>
@@ -239,7 +239,7 @@ export function Refunds({ can }: { can: Can }) {
   );
 }
 
-type FinanceData = { balances: { storeId: string; seller: string; payoutHold: boolean; payoutHoldReason: string | null; commissionBps: number | null; payoutAccount: { accountLast4: string; ifsc: string; verified: boolean } | null; salesPaise: number; shippingPaise: number; commissionPaise: number; refundsPaise: number; paidOutPaise: number; payablePaise: number }[]; ledger: { id: string; storeId: string; seller: string; kind: string; amountPaise: number; note: string | null; demo: boolean; createdAt: string }[]; payouts: { id: string; seller: string; amountPaise: number; providerRef: string; createdAt: string }[] };
+type FinanceData = { platformFees: { earnedPaise: number; orders: number }; balances: { storeId: string; seller: string; payoutHold: boolean; payoutHoldReason: string | null; commissionBps: number | null; payoutAccount: { accountLast4: string; ifsc: string; verified: boolean } | null; salesPaise: number; shippingPaise: number; commissionPaise: number; refundsPaise: number; paidOutPaise: number; payablePaise: number }[]; ledger: { id: string; storeId: string; seller: string; kind: string; amountPaise: number; note: string | null; demo: boolean; createdAt: string }[]; payouts: { id: string; seller: string; amountPaise: number; providerRef: string; createdAt: string }[] };
 export function Finance({ can }: { can: Can }) {
   const { get, set } = useUrlState();
   const store = get('store');
@@ -251,6 +251,7 @@ export function Finance({ can }: { can: Can }) {
     <Section title="Commissions & settlements" description="Seller balances from the append-only ledger. Record a payout only after the money has actually been sent; it can never exceed the payable balance, and held sellers can’t be paid.">
       <Loadable query={query}>{(d) => (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+          <MiniStats items={[['Platform fees earned', formatMoney(d.platformFees.earnedPaise), `${d.platformFees.orders.toLocaleString('en-IN')} order${d.platformFees.orders === 1 ? '' : 's'} · IBazzzar’s own revenue, not paid to sellers`]]} />
           <Table head={['Seller', 'Sales + delivery', 'Commission', 'Refunds', 'Paid out', 'Payable', '']} empty={!d.balances.length}>
             {d.balances.map((b) => <tr key={b.storeId} className={b.payoutHold ? 'bg-danger-bg/40' : undefined}>
               <td><Link href={`/admin/sellers?open=${b.storeId}`} className="font-semibold hover:underline">{b.seller}</Link><span className="block text-xs text-muted">{b.payoutAccount ? `••••${b.payoutAccount.accountLast4} ${b.payoutAccount.verified ? '· verified' : '· unverified'}` : 'No bank account'}{b.commissionBps != null ? ` · ${pct(b.commissionBps)} commission` : ''}</span>{b.payoutHold && <Badge tone="danger" className="mt-1">On hold: {b.payoutHoldReason}</Badge>}</td>

@@ -171,6 +171,7 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
             <div className="flex justify-between"><dt className="text-muted">Items</dt><dd>{formatMoney(o.subtotalPaise)}</dd></div>
             {!!o.discountPaise && <div className="flex justify-between text-success"><dt>Discount{o.couponCode ? ` (${o.couponCode})` : ''}</dt><dd>−{formatMoney(o.discountPaise)}</dd></div>}
             <div className="flex justify-between"><dt className="text-muted">Delivery</dt><dd>{o.shippingPaise ? formatMoney(o.shippingPaise) : 'Free'}</dd></div>
+            {!!o.platformFeePaise && <div className="flex justify-between"><dt className="text-muted">Platform fee</dt><dd>{formatMoney(o.platformFeePaise)}</dd></div>}
             {!!o.codFeePaise && <div className="flex justify-between"><dt className="text-muted">COD fee</dt><dd>{formatMoney(o.codFeePaise)}</dd></div>}
             <div className="flex justify-between border-t border-line pt-2 mt-1 font-bold text-lg"><dt>Total</dt><dd>{formatMoney(o.totalPaise)}</dd></div>
             <div className="flex justify-between text-sm text-muted"><dt>Includes GST</dt><dd>{formatMoney(o.taxPaise)}</dd></div>

@@ -311,7 +311,10 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
         payablePaise: own.reduce((t, x) => t + m(x._sum.amountPaise ?? 0), 0),
       };
     }).filter((b) => b.salesPaise || b.payablePaise || b.paidOutPaise);
+    // IBazzzar's own platform fees: real (not demo) orders that went ahead. Fully cancelled orders are left out.
+    const fees = await prisma.order.aggregate({ where: { demo: false, platformFeePaise: { gt: 0 }, status: { notIn: ['AWAITING_PAYMENT', 'CANCELLED'] } }, _sum: { platformFeePaise: true }, _count: true });
     res.json({
+      platformFees: { earnedPaise: m(fees._sum.platformFeePaise ?? 0), orders: fees._count },
       balances,
       ledger: ledger.map((e) => ({ ...e, amountPaise: m(e.amountPaise), seller: name.get(e.storeId) })),
       payouts: payouts.map((p) => ({ ...p, amountPaise: m(p.amountPaise), seller: name.get(p.storeId) })),

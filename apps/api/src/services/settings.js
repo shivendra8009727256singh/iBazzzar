@@ -4,6 +4,12 @@ import { DEFAULT_SHIPPING } from '../../../../packages/shared/src/index.js';
 export const DEFAULTS = {
   platform: { returnWindowDays: 7, lowStockThreshold: 10, paymentWindowMinutes: 30, bankTransferWindowDays: 3 },
   commission: { rateBps: 1000 },
+  // IBazzzar's own per-order fee, shown as "Platform fee" in the price details (GST-inclusive, 18%). Changed by finance
+  // in Admin → Settings → Platform fee; each order keeps the fee it was placed with.
+  fees: {
+    platformFeeEnabled: true, platformFeePaise: 1500, chargeBusinessOrders: false, refundOnFullCancellation: true,
+    platformFeeNote: 'A small fee for running IBazzzar: secure payments, customer support and buyer protection on every order.',
+  },
   shipping: DEFAULT_SHIPPING,
   bank: { accountName: '', accountNumber: '', ifsc: '', bankName: '', note: 'Bank transfer details are configured by IBazzzar finance.' },
   // Brand and contact details used across the whole website, emails and invoices. Changed in Admin → Settings → Brand & site.

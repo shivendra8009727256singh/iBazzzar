@@ -32,7 +32,7 @@ export type Quote = {
   mode: Mode; lines: QuoteLine[];
   sellers: { sellerId: string; sellerName: string; goodsPaise: number; shippingPaise: number; taxPaise: number | null; totalPaise: number; estimate: Estimate | null; codAllowed: boolean }[];
   problems: { listingId: string; message: string }[]; coupon: { code: string; description: string } | null;
-  subtotalPaise: number; discountPaise: number; shippingPaise: number; codFeePaise: number; taxPaise: number | null; totalPaise: number;
+  subtotalPaise: number; discountPaise: number; shippingPaise: number; codFeePaise: number; platformFeePaise: number; platformFee?: { paise: number; note: string; refundedOnCancellation: boolean }; taxPaise: number | null; totalPaise: number;
   serviceable: boolean; payment: { cod: { available: boolean; feePaise: number; reason: string | null }; bankTransfer: { available: boolean } };
   freeShippingThresholdPaise: number;
 };
@@ -46,7 +46,7 @@ export type Parcel = {
 };
 export type Order = {
   id: string; number: string; mode: Mode; status: string; paymentStatus: string; paymentMethod: string; paymentRef: string | null; paymentDueAt: string | null;
-  createdAt: string; demo: boolean; subtotalPaise: number; discountPaise: number; shippingPaise: number; codFeePaise: number; taxPaise: number; totalPaise: number;
+  createdAt: string; demo: boolean; subtotalPaise: number; discountPaise: number; shippingPaise: number; codFeePaise: number; platformFeePaise: number; taxPaise: number; totalPaise: number;
   couponCode: string | null; address: Address | null; billingGstin: string | null; purchaseOrderId: string | null; parcels: Parcel[]; itemCount: number;
   history: { status: string; note: string | null; at: string; parcelId: string | null }[];
   returns: { id: string; parcelId: string; status: string; reason: string; note: string | null; refundPaise: number; createdAt: string }[];

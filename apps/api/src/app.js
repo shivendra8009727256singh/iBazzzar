@@ -59,20 +59,22 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
   });
 
   const store = (name) => (redis ? new RedisRateStore(redis, `rl:${name}:`) : undefined);
+  // Browser tests raise every limit together (config refuses this in production); 1 everywhere else.
+  const scale = config.rateLimitScale ?? 1;
   const limits = {
     // Page renders from our own web server skip the per-address limit (they carry every visitor's page loads).
-    global: limiter({ windowMs: 60_000, limit: 300, store: store('global'), skip: (req) => isInternalRequest(req, config.internalKey) }),
-    auth: limiter({ windowMs: 15 * 60_000, limit: 30, store: store('auth') }),
+    global: limiter({ windowMs: 60_000, limit: 300 * scale, store: store('global'), skip: (req) => isInternalRequest(req, config.internalKey) }),
+    auth: limiter({ windowMs: 15 * 60_000, limit: 30 * scale, store: store('auth') }),
     // Emailed sign-in codes have their own budget (about two per sign-in), so typing a few wrong codes doesn't also
     // block signing in; each code (5 tries) and each account (10 wrong in 15 minutes) have stricter limits (modules/auth.js).
-    twoStep: limiter({ windowMs: 15 * 60_000, limit: 60, store: store('two-step') }),
+    twoStep: limiter({ windowMs: 15 * 60_000, limit: 60 * scale, store: store('two-step') }),
     // New accounts per address per hour. The sign-up form has to say when an email is already registered, so this keeps
     // anyone from using it to check addresses in bulk (an office signing up its whole team still fits).
-    register: limiter({ windowMs: 60 * 60_000, limit: config.registrationsPerHour ?? 20, store: store('register') }),
-    adminLogin: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('admin-login') }),
-    reset: limiter({ windowMs: 15 * 60_000, limit: 10, store: store('reset') }),
-    checkout: limiter({ windowMs: 60_000, limit: 20, store: store('checkout') }),
-    write: limiter({ windowMs: 60_000, limit: 30, store: store('write') }),
+    register: limiter({ windowMs: 60 * 60_000, limit: (config.registrationsPerHour ?? 20) * scale, store: store('register') }),
+    adminLogin: limiter({ windowMs: 15 * 60_000, limit: 10 * scale, store: store('admin-login') }),
+    reset: limiter({ windowMs: 15 * 60_000, limit: 10 * scale, store: store('reset') }),
+    checkout: limiter({ windowMs: 60_000, limit: 20 * scale, store: store('checkout') }),
+    write: limiter({ windowMs: 60_000, limit: 30 * scale, store: store('write') }),
   };
 
   app.get('/api/health', async (_req, res) => {

@@ -1,5 +1,6 @@
 'use client';
-import { ShieldCheck, BadgePercent } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
+import { ShieldCheck, BadgePercent, Info } from 'lucide-react';
 import type { Quote } from '@/lib/types';
 import { cn, formatMoney } from '@/lib/format';
 import { Skeleton } from './ui';
@@ -19,6 +20,7 @@ export function PriceDetails({ quote, fetching, children, showTax }: { quote?: Q
         {productDiscount > 0 && <div className="flex justify-between"><dt>Discount</dt><dd className="text-success tabular-nums">−{formatMoney(productDiscount)}</dd></div>}
         {quote.discountPaise > 0 && <div className="flex justify-between"><dt>Coupon{quote.coupon ? ` (${quote.coupon.code})` : ''}</dt><dd className="text-success tabular-nums">−{formatMoney(quote.discountPaise)}</dd></div>}
         <div className="flex justify-between"><dt>Delivery charges</dt><dd className="tabular-nums">{quote.shippingPaise ? formatMoney(quote.shippingPaise) : <span className="text-success font-semibold">Free</span>}</dd></div>
+        {!!quote.platformFeePaise && <div className="flex justify-between"><dt><PlatformFeeLabel note={quote.platformFee?.note} refunded={quote.platformFee?.refundedOnCancellation} /></dt><dd className="tabular-nums">{formatMoney(quote.platformFeePaise)}</dd></div>}
         {!!quote.codFeePaise && <div className="flex justify-between"><dt>Cash on delivery fee</dt><dd className="tabular-nums">{formatMoney(quote.codFeePaise)}</dd></div>}
         <div className="flex justify-between border-t border-dashed border-line-strong pt-3 mt-1 text-[18px] font-bold"><dt>Total amount</dt><dd className="tabular-nums">{formatMoney(quote.totalPaise)}</dd></div>
         {showTax && quote.taxPaise != null && <div className="flex justify-between text-[12.5px] text-muted -mt-1"><dt>Includes GST</dt><dd>{formatMoney(quote.taxPaise)}</dd></div>}
@@ -29,3 +31,28 @@ export function PriceDetails({ quote, fetching, children, showTax }: { quote?: Q
     </section>
   );
 }
+
+const DEFAULT_NOTE = 'A small fee for running IBazzzar: secure payments, customer support and buyer protection on every order.';
+
+/** "Platform fee ⓘ": the info button opens a short explanation (click or keyboard; closes on Escape or outside click). */
+export function PlatformFeeLabel({ note, refunded }: { note?: string; refunded?: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      Platform fee
+      <Popover.Root>
+        <Popover.Trigger aria-label="What is the platform fee?" className="inline-grid place-items-center size-6 -my-1 rounded-full text-muted hover:text-ink hover:bg-mint focus-visible:outline-2 focus-visible:outline-forest">
+          <Info size={15} />
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} className="z-50 max-w-[280px] rounded-xl border border-line bg-white p-3.5 text-[13.5px] leading-relaxed text-ink shadow-card">
+            <p className="font-semibold mb-1">Platform fee</p>
+            <p className="text-muted">{note || DEFAULT_NOTE}</p>
+            <p className="text-muted mt-1.5">Includes GST.{refunded ? ' If the whole order is cancelled before it ships, the fee is refunded with the rest of your money.' : ''}</p>
+            <Popover.Arrow className="fill-white" />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </span>
+  );
+}
+

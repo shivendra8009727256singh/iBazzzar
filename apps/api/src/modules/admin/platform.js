@@ -209,7 +209,7 @@ export function registerAdminPlatform(app, { prisma, storage, mailer }) {
 
   // ───────────── Reports ─────────────
   const reports = {
-    orders: { cap: 'orders.view', rows: async (from, to) => (await prisma.order.findMany({ where: { createdAt: { gte: from, lt: to } }, orderBy: { createdAt: 'desc' }, take: 50000, include: { user: { select: { name: true } }, _count: { select: { items: true } } } })).map((o) => ({ order: o.number, date: o.createdAt, customer: o.user.name, status: o.status, payment_status: o.paymentStatus, payment_method: o.paymentMethod, mode: o.mode, items: o._count.items, subtotal_inr: rupees(m(o.subtotalPaise)), discount_inr: rupees(m(o.discountPaise)), shipping_inr: rupees(m(o.shippingPaise)), gst_inr: rupees(m(o.taxPaise)), total_inr: rupees(m(o.totalPaise)), coupon: o.couponCode ?? '', place_of_supply: o.placeOfSupply, pincode: o.shippingAddress?.pincode, demo: o.demo ? 'yes' : 'no' })) },
+    orders: { cap: 'orders.view', rows: async (from, to) => (await prisma.order.findMany({ where: { createdAt: { gte: from, lt: to } }, orderBy: { createdAt: 'desc' }, take: 50000, include: { user: { select: { name: true } }, _count: { select: { items: true } } } })).map((o) => ({ order: o.number, date: o.createdAt, customer: o.user.name, status: o.status, payment_status: o.paymentStatus, payment_method: o.paymentMethod, mode: o.mode, items: o._count.items, subtotal_inr: rupees(m(o.subtotalPaise)), discount_inr: rupees(m(o.discountPaise)), shipping_inr: rupees(m(o.shippingPaise)), cod_fee_inr: rupees(m(o.codFeePaise)), platform_fee_inr: rupees(m(o.platformFeePaise)), gst_inr: rupees(m(o.taxPaise)), total_inr: rupees(m(o.totalPaise)), coupon: o.couponCode ?? '', place_of_supply: o.placeOfSupply, pincode: o.shippingAddress?.pincode, demo: o.demo ? 'yes' : 'no' })) },
     gst: { cap: 'finance.view', rows: async (from, to) => (await prisma.orderItem.findMany({ where: { order: { createdAt: { gte: from, lt: to }, status: { notIn: ['AWAITING_PAYMENT', 'CANCELLED'] } } }, take: 100000, include: { order: { select: { number: true, createdAt: true, placeOfSupply: true, billingGstin: true } }, sellerOrder: { include: { store: { select: { name: true, gstin: true } }, invoice: true } } } })).map((i) => ({ invoice: i.sellerOrder.invoice?.number ?? '', order: i.order.number, date: i.order.createdAt, seller: i.sellerOrder.store.name, seller_gstin: i.sellerOrder.store.gstin ?? '', buyer_gstin: i.order.billingGstin ?? '', place_of_supply: i.order.placeOfSupply, hsn: i.hsnCode ?? '', item: i.name, quantity: i.quantity, gst_rate: (i.taxRateBps / 100).toFixed(2), taxable_inr: rupees(m(i.taxablePaise)), cgst_inr: rupees(m(i.cgstPaise)), sgst_inr: rupees(m(i.sgstPaise)), igst_inr: rupees(m(i.igstPaise)), total_inr: rupees(m(i.totalPaise)) })) },
     ledger: { cap: 'finance.view', rows: async (from, to) => (await prisma.settlementEntry.findMany({ where: { createdAt: { gte: from, lt: to } }, orderBy: { createdAt: 'desc' }, take: 100000, include: { store: { select: { name: true } } } })).map((e) => ({ date: e.createdAt, seller: e.store.name, entry: e.kind, amount_inr: rupees(m(e.amountPaise)), status: e.status, note: e.note ?? '', demo: e.demo ? 'yes' : 'no' })) },
     users: { cap: 'users.view', rows: async (from, to) => (await prisma.user.findMany({ where: { createdAt: { gte: from, lt: to } }, orderBy: { createdAt: 'desc' }, take: 100000, include: { roles: true } })).map((u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone ?? '', roles: u.roles.map((r) => r.role).join(' '), status: u.status, email_verified: u.emailVerifiedAt ? 'yes' : 'no', marketing_opt_in: u.marketingOptIn ? 'yes' : 'no', joined: u.createdAt })) },
@@ -285,12 +285,19 @@ export function registerAdminPlatform(app, { prisma, storage, mailer }) {
   // ───────────── Settings ─────────────
   const settingsCap = requireStaff('settings.manage');
   app.get('/api/admin/settings', settingsCap, async (_req, res) => {
-    res.json({ platform: await getSetting(prisma, 'platform'), commission: await getSetting(prisma, 'commission'), shipping: await getSetting(prisma, 'shipping'), bank: await getSetting(prisma, 'bank'), site: await getSetting(prisma, 'site') });
+    res.json({ platform: await getSetting(prisma, 'platform'), commission: await getSetting(prisma, 'commission'), shipping: await getSetting(prisma, 'shipping'), fees: await getSetting(prisma, 'fees'), bank: await getSetting(prisma, 'bank'), site: await getSetting(prisma, 'site') });
   });
   const schemas = {
     platform: z.object({ returnWindowDays: z.number().int().min(0).max(90), lowStockThreshold: z.number().int().min(0).max(10000), paymentWindowMinutes: z.number().int().min(5).max(1440), bankTransferWindowDays: z.number().int().min(1).max(30) }).partial(),
     commission: z.object({ rateBps: z.number().int().min(0).max(5000, 'Commission can be at most 50%') }),
     shipping: shippingSettingsSchema,
+    fees: z.object({
+      platformFeeEnabled: z.boolean(),
+      platformFeePaise: z.number().int().min(0).max(100_000, 'The platform fee can be at most ₹1,000'),
+      chargeBusinessOrders: z.boolean(),
+      refundOnFullCancellation: z.boolean(),
+      platformFeeNote: z.string().trim().min(10, 'Explain the fee in a sentence').max(200),
+    }).partial(),
     site: z.object({
       siteName: z.string().trim().min(2).max(40), tagline: z.string().trim().max(80), about: z.string().trim().max(300),
       logoUrl: z.string().trim().max(300).regex(/^(\/api\/media\/[0-9a-f-]{36}\.webp|\/branding\/[\w.-]+|\/icon\.png|\/images\/[\w.-]+)$/, 'Upload the image here'), logoMarkUrl: z.string().trim().max(300).regex(/^(\/api\/media\/[0-9a-f-]{36}\.webp|\/branding\/[\w.-]+|\/icon\.png|\/images\/[\w.-]+)$/, 'Upload the image here'),
@@ -305,7 +312,7 @@ export function registerAdminPlatform(app, { prisma, storage, mailer }) {
   };
   app.put('/api/admin/settings/:key', settingsCap, async (req, res) => {
     const key = z.enum(Object.keys(schemas)).parse(req.params.key);
-    if ((key === 'commission' || key === 'bank') && !req.can('finance.manage')) throw new DomainError('Only finance can change this', 403);
+    if (['commission', 'bank', 'fees'].includes(key) && !req.can('finance.manage')) throw new DomainError('Only finance can change this', 403);
     const patch = schemas[key].parse(req.body);
     const value = await putSetting(prisma, key, patch, req.user.id);
     await audit(prisma, { actorId: req.user.id, action: `settings.${key}-updated`, entityType: 'setting', entityId: key, metadata: patch });

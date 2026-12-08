@@ -62,4 +62,11 @@ describe('Allowed site addresses (origin check)', () => {
     expect(() => loadConfig({ ...prod, MAIL_PROVIDER: 'smtp' })).toThrow(/SMTP_URL/);
     expect(loadConfig({ ...prod, MAIL_PROVIDER: 'smtp', SMTP_URL: 'smtp://u:p@smtp.example.test:587' }).mail.provider).toBe('smtp');
   });
+
+  it('the browser-test rate-limit multiplier is refused in production', () => {
+    const prod = { ...db, NODE_ENV: 'production', APP_ENCRYPTION_KEY: 'a'.repeat(64), INTERNAL_API_KEY: 'k'.repeat(48), WEB_ORIGIN: 'https://ibazzzar.com', MAIL_PROVIDER: 'smtp', SMTP_URL: 'smtp://u:p@smtp.example.test:587' };
+    expect(loadConfig(prod).rateLimitScale).toBe(1);
+    expect(() => loadConfig({ ...prod, RATE_LIMIT_SCALE: '20' })).toThrow(/RATE_LIMIT_SCALE/);
+    expect(loadConfig({ ...db, RATE_LIMIT_SCALE: '20' }).rateLimitScale).toBe(20);
+  });
 });

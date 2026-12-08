@@ -249,7 +249,7 @@ export async function checkoutPurchaseOrder(tx, { member, user, poId, address, b
   const shippingTax = gstSplit(shipping, SERVICE_GST_BPS, intra);
   const tax = lines.reduce((s, l) => s + l.taxPaise, 0) + shippingTax.taxPaise;
   const q = {
-    mode: 'BUSINESS', lines, coupon: null, subtotalPaise: goods, discountPaise: 0, shippingPaise: shipping, codFeePaise: 0,
+    mode: 'BUSINESS', lines, coupon: null, subtotalPaise: goods, discountPaise: 0, shippingPaise: shipping, codFeePaise: 0, platformFeePaise: 0, // agreed quotations carry no platform fee
     taxPaise: tax, totalPaise: goods + shipping, serviceable: true, payment: { cod: { available: false } },
     creditDays: TERM_DAYS[po.paymentTerms],
     groups: [{ storeId: po.storeId, shippingPaise: shipping, taxPaise: tax, totalPaise: goods + shipping, estimate: null }],

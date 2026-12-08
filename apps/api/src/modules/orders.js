@@ -20,7 +20,7 @@ export function customerOrder(o) {
     id: o.id, number: o.number, mode: o.mode, status: o.status, paymentStatus: o.paymentStatus, paymentMethod: o.paymentMethod,
     paymentRef: o.paymentRef, paymentDueAt: o.paymentDueAt, createdAt: o.createdAt, demo: o.demo,
     subtotalPaise: money(o.subtotalPaise), discountPaise: money(o.discountPaise), shippingPaise: money(o.shippingPaise),
-    codFeePaise: money(o.codFeePaise), taxPaise: money(o.taxPaise), totalPaise: money(o.totalPaise), couponCode: o.couponCode,
+    codFeePaise: money(o.codFeePaise), platformFeePaise: money(o.platformFeePaise), taxPaise: money(o.taxPaise), totalPaise: money(o.totalPaise), couponCode: o.couponCode,
     address: o.shippingAddress, billingGstin: o.billingGstin, purchaseOrderId: o.purchaseOrderId,
     parcels: (o.sellerOrders ?? []).map((so) => ({
       id: so.id, sellerId: so.storeId, sellerName: so.store?.name, sellerSlug: so.store?.slug, status: so.status,

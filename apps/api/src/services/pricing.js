@@ -20,6 +20,7 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
 
   const listings = preloaded ?? await loadListings(db, [...quantities.keys()], at);
   const shipping = await getSetting(db, 'shipping');
+  const fees = await getSetting(db, 'fees');
   const placeOfSupply = input.state ? stateCode(input.state) : null;
   const problems = [];
 
@@ -97,12 +98,14 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
   const shippingPaise = groups.reduce((s, g) => s + g.shippingPaise, 0);
   const goodsPaise = subtotalPaise - discountPaise;
   const serviceable = groups.every((g) => !g.estimate || g.estimate.serviceable);
+  const platformFeePaise = platformFeeFor(fees, mode);
   const codEligible = mode === 'RETAIL' && shipping.codEnabled && groups.every((g) => g.codAllowed)
-    && goodsPaise + shippingPaise + shipping.codFeePaise <= shipping.codMaxOrderPaise
+    && goodsPaise + shippingPaise + platformFeePaise + shipping.codFeePaise <= shipping.codMaxOrderPaise
     && (!input.pincode || groups.every((g) => g.estimate?.codAvailable));
   const codFeePaise = input.paymentMethod === 'COD' ? shipping.codFeePaise : 0;
+  const serviceTax = (fee) => (fee ? gstSplit(fee, SERVICE_GST_BPS, false).taxPaise : 0);
   const taxPaise = placeOfSupply
-    ? groups.reduce((s, g) => s + g.taxPaise, 0) + (codFeePaise ? gstSplit(codFeePaise, SERVICE_GST_BPS, false).taxPaise : 0)
+    ? groups.reduce((s, g) => s + g.taxPaise, 0) + serviceTax(codFeePaise) + serviceTax(platformFeePaise)
     : null;
 
   return {
@@ -115,15 +118,24 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
     discountPaise,
     shippingPaise,
     codFeePaise,
+    platformFeePaise,
+    platformFee: { paise: platformFeePaise, note: fees.platformFeeNote, refundedOnCancellation: !!fees.refundOnFullCancellation },
     taxPaise, // included in the total (GST-inclusive prices); null until a delivery state is known
-    totalPaise: goodsPaise + shippingPaise + codFeePaise,
+    totalPaise: goodsPaise + shippingPaise + codFeePaise + platformFeePaise,
     serviceable,
     payment: {
-      cod: { available: codEligible, feePaise: shipping.codFeePaise, reason: codEligible ? null : codReason(mode, shipping, groups, goodsPaise + shippingPaise) },
+      cod: { available: codEligible, feePaise: shipping.codFeePaise, reason: codEligible ? null : codReason(mode, shipping, groups, goodsPaise + shippingPaise + platformFeePaise) },
       bankTransfer: { available: mode === 'BUSINESS' },
     },
     freeShippingThresholdPaise: shipping.freeShippingThresholdPaise,
   };
+}
+
+/** The platform fee for a new order: the amount set in Admin → Settings, for personal orders (and business orders if chosen). */
+export function platformFeeFor(fees, mode) {
+  if (!fees.platformFeeEnabled) return 0;
+  if (mode === 'BUSINESS' && !fees.chargeBusinessOrders) return 0;
+  return Math.max(0, Math.round(fees.platformFeePaise || 0));
 }
 
 /** How many of this customer's orders (not cancelled) used the coupon. */
