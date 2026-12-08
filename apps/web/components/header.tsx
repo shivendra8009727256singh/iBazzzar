@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -160,10 +160,21 @@ function MobileMenu() {
 export function Header() {
   const pathname = usePathname();
   const { count, wishlist } = useCart();
-  const workspace = /^\/(admin|seller|business)(\/|$)/.test(pathname);
+  const workspace = /^\/(admin|seller|business|account)(\/|$)/.test(pathname);
+  const ref = useRef<HTMLElement>(null);
+  // Dashboards fill the screen below the header, so they need its exact height.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--site-header-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [workspace]);
   if (/^\/(admin)(\/|$)/.test(pathname)) return null;
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-line">
+    <header ref={ref} className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-line">
       {!workspace && (
         <div className="bg-emerald text-[#dfe9df] text-[13px]">
           <div className="container-page flex h-9 items-center justify-between gap-4">

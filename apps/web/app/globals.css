@@ -249,6 +249,9 @@
 @keyframes brand-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { [class*='animate-[hero-float'] { animation: none !important; } }
 .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+/* Dashboard panes that scroll on their own: a thin, quiet scrollbar. */
+.pane-scroll { scrollbar-width: thin; scrollbar-color: #c9d5cd transparent; scrollbar-gutter: stable; }
+.pane-scroll::-webkit-scrollbar { width: 8px; } .pane-scroll::-webkit-scrollbar-thumb { background: #c9d5cd; border-radius: 8px; } .pane-scroll::-webkit-scrollbar-track { background: transparent; }
 
 /* Printing documents (invoices, purchase orders, statements): A4 with sensible margins, white background. */
 @page { size: A4; margin: 12mm; }

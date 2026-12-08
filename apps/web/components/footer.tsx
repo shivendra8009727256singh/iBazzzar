@@ -16,7 +16,8 @@ const COLUMNS = [
 export function Footer() {
   const pathname = usePathname();
   const site = useSite();
-  if (/^\/(admin|seller|business)(\/|$)/.test(pathname)) return null;
+  // Dashboards (account, business, seller, admin) fill the screen and have no footer.
+  if (/^\/(admin|seller|business|account)(\/|$)/.test(pathname)) return null;
   const a = site.address;
   const address = [a.line1, a.line2, [a.city, a.state].filter(Boolean).join(', '), a.pincode].filter(Boolean).join(', ');
   const socials = ([['instagram', Instagram, 'Instagram'], ['facebook', Facebook, 'Facebook'], ['x', Twitter, 'X'], ['youtube', Youtube, 'YouTube'], ['linkedin', Linkedin, 'LinkedIn']] as const).filter(([k]) => site.socials[k]);
