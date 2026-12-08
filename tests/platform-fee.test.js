@@ -103,6 +103,16 @@ describe('Platform fee', () => {
     expect(await refunded(order.id)).toBe(first.totalPaise + second.totalPaise + 1500);
   });
 
+  it('when the last two parcels are cancelled at the same moment, the fee is refunded exactly once', async () => {
+    for (let round = 0; round < 3; round++) {
+      const buyer = await ctx.register();
+      const order = await paidOrder(buyer, [{ listingId: lamp.id, quantity: 1 }, { listingId: headphones.id, quantity: 1 }]);
+      const results = await Promise.all(order.parcels.map((p) => admin.agent.post(`/api/admin/orders/${order.id}/parcels/${p.id}/cancel`).send({ reason: 'Both sellers cancelled together' })));
+      expect(results.map((r) => r.status), JSON.stringify(results.map((r) => r.body))).toEqual([200, 200]);
+      expect(await refunded(order.id)).toBe(order.totalPaise);
+    }
+  });
+
   it('is never part of a seller’s earnings, and finance sees it as IBazzzar revenue', async () => {
     const before = (await admin.agent.get('/api/admin/finance')).body.platformFees;
     const buyer = await ctx.register();

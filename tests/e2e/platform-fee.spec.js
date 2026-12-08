@@ -6,6 +6,12 @@ import { resetTwoStep, signInAdminViaApi } from './two-step-helpers.js';
 test.describe.configure({ mode: 'serial' });
 
 const priceDetails = (page) => page.getByRole('region', { name: 'Price details' });
+/** Saves the form and waits until the server has stored it (the shopper's page is reloaded right after). */
+async function saveFees(admin, form) {
+  const saved = admin.waitForResponse((r) => r.url().endsWith('/api/admin/settings/fees') && r.request().method() === 'PUT');
+  await form.getByRole('button', { name: 'Save platform fee' }).click();
+  expect((await saved).status()).toBe(200);
+}
 const feeRow = (page) => priceDetails(page).locator('div').filter({ has: page.getByText('Platform fee', { exact: true }) }).last();
 
 test('shoppers see the platform fee with its explanation, and finance can change it', async ({ page, browser, baseURL }) => {
@@ -36,15 +42,14 @@ test('shoppers see the platform fee with its explanation, and finance can change
     await expect(form.getByText('Shoppers will see:')).toContainText('Platform fee ₹20');
     await form.scrollIntoViewIfNeeded();
     await admin.screenshot({ path: '.local/platform-fee-admin.png' });
-    await form.getByRole('button', { name: 'Save platform fee' }).click();
-    await expect(admin.getByText('Saved')).toBeVisible();
+    await saveFees(admin, form);
 
     await page.reload();
     await expect(feeRow(page)).toContainText('₹20');
 
     // Switched off: the row disappears.
     await form.getByLabel('Charge a platform fee').uncheck();
-    await form.getByRole('button', { name: 'Save platform fee' }).click();
+    await saveFees(admin, form);
     await page.reload();
     await expect(priceDetails(page)).toBeVisible();
     await expect(priceDetails(page).getByText('Platform fee', { exact: true })).toHaveCount(0);
@@ -52,7 +57,7 @@ test('shoppers see the platform fee with its explanation, and finance can change
     // Back to the default for the other specs.
     await form.getByLabel('Charge a platform fee').check();
     await form.getByLabel('Fee per order (₹)').fill('15');
-    await form.getByRole('button', { name: 'Save platform fee' }).click();
+    await saveFees(admin, form);
     await expect.poll(async () => (await db.query(`SELECT value FROM settings WHERE key = 'fees'`)).rows[0]?.value?.platformFeePaise).toBe(1500);
     await adminCtx.close();
   } finally {

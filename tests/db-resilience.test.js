@@ -6,7 +6,7 @@ import express from 'express';
 import request from 'supertest';
 import pg from 'pg';
 import { randomUUID } from 'node:crypto';
-import { createPrisma, isConnectionUnavailable } from '../apps/api/src/lib/db.js';
+import { createPrisma, isConnectionUnavailable, retryable } from '../apps/api/src/lib/db.js';
 import { errorHandler } from '../apps/api/src/http/middleware.js';
 
 // The error Prisma gave in development when another app held most of a hosted database's connection slots.
@@ -24,6 +24,24 @@ describe('recognising "no connection available"', () => {
     for (const e of [{ code: 'P2002' }, { code: 'P2025' }, { meta: { driverAdapterError: { cause: { originalCode: '22P02' } } } }, new Error('boom'), null]) {
       expect(isConnectionUnavailable(e)).toBe(false);
     }
+  });
+
+  it('retries writes only when no connection was obtained; a write whose connection broke is never repeated', () => {
+    const reset = { code: 'P2037', meta: { driverAdapterError: { cause: { originalCode: 'ECONNRESET' } } } };
+    const closed = { meta: { driverAdapterError: { cause: { kind: 'ConnectionClosed' } } } };
+    for (const op of ['create', 'update', 'upsert', 'delete', 'updateMany', '$executeRaw', '$queryRaw']) {
+      expect(retryable(SLOTS_FULL, op), op).toBe(true);
+      expect(retryable({ code: 'P2024' }, op), op).toBe(true);
+      expect(retryable(reset, op), op).toBe(false);
+      expect(retryable(closed, op), op).toBe(false);
+      expect(retryable({ code: 'P1017' }, op), op).toBe(false);
+    }
+    for (const op of ['findUnique', 'findMany', 'count', 'aggregate']) {
+      expect(retryable(reset, op), op).toBe(true);
+      expect(retryable({ code: 'P1017' }, op), op).toBe(true);
+    }
+    expect(retryable({ code: 'P2002' }, 'findMany')).toBe(false);
+    expect(isConnectionUnavailable(reset)).toBe(true); // still answered as "busy"
   });
 
   it('the API answers 503 "busy" with Retry-After, not a 500', async () => {

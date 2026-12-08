@@ -324,8 +324,12 @@ export async function sellerCancel(tx, sellerOrderId, { storeId, actorId, reason
   await syncOrderStatus(tx, so.orderId, actorId);
   if (isPaidOnline(order)) {
     // The last parcel of the order: nothing will be delivered, so the platform fee goes back too (if finance says so).
-    const last = order.sellerOrders.every((x) => x.id === so.id || x.status === 'CANCELLED');
-    const fee = last ? await platformFeeBack(tx, order) : 0;
+    // The order row is locked first, so when two sellers cancel the last two parcels at once exactly one sees "last".
+    // NO KEY UPDATE: both transactions already hold a key-share lock on the order (from their history rows), which a
+    // plain FOR UPDATE would wait on, deadlocking the pair.
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id}::uuid FOR NO KEY UPDATE`;
+    const left = await tx.sellerOrder.count({ where: { orderId: order.id, status: { not: 'CANCELLED' } } });
+    const fee = left === 0 ? await platformFeeBack(tx, order) : 0;
     await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + fee, reason: withFee(`Seller cancelled: ${reason}`, fee), returnId: null });
   }
   await notifyCustomer(tx, order.userId, { kind: 'parcel.cancelled', title: 'Part of your order was cancelled', body: `The seller couldn’t fulfil part of order ${order.number}: ${reason}.${isPaidOnline(order) ? ' A refund has been initiated.' : ''}`, link: `/account/orders/${order.id}` });

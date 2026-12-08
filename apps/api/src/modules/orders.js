@@ -305,7 +305,8 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
       });
     } else if (event.event === 'payment.failed' && payment?.order_id) {
       const intent = await prisma.paymentIntent.findUnique({ where: { providerOrderId: payment.order_id } });
-      if (intent) { orderId = intent.orderId; await prisma.paymentIntent.update({ where: { id: intent.id }, data: { status: 'FAILED' } }); outcome = 'failed'; }
+      // Webhooks can arrive out of order: a failed attempt reported after a successful retry must not undo the capture.
+      if (intent) { orderId = intent.orderId; await prisma.paymentIntent.updateMany({ where: { id: intent.id, status: 'CREATED' }, data: { status: 'FAILED' } }); outcome = 'failed'; }
     }
     await prisma.paymentWebhookEvent.create({ data: { id: eventId, type: String(event.event).slice(0, 60), orderId, outcome } }).catch(() => {});
     logger?.info({ eventId, outcome }, 'Payment webhook processed');

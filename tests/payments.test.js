@@ -78,6 +78,19 @@ describe('Razorpay test-mode payments', () => {
     expect(await ctx.prisma.orderStatusHistory.count({ where: { orderId: order.id, status: 'CONFIRMED' } })).toBe(1);
   });
 
+  it('a failed attempt reported after a successful retry does not undo the capture (webhooks arrive out of order)', async () => {
+    const { order, providerOrderId, amount } = await placeOrder();
+    const failed = { event: 'payment.failed', payload: { payment: { entity: { id: 'pay_firsttry01', order_id: providerOrderId, amount, currency: 'INR', status: 'failed' } } } };
+    expect((await ctx.webhook(captured(providerOrderId, amount))).status).toBe(200);
+    expect((await ctx.webhook(failed)).status).toBe(200);
+    expect((await ctx.prisma.paymentIntent.findUnique({ where: { providerOrderId } })).status).toBe('CAPTURED');
+    expect((await ctx.prisma.order.findUnique({ where: { id: order.id } })).paymentStatus).toBe('PAID');
+    // In the usual order the failure is recorded.
+    const other = await placeOrder();
+    await ctx.webhook({ ...failed, payload: { payment: { entity: { ...failed.payload.payment.entity, order_id: other.providerOrderId } } } });
+    expect((await ctx.prisma.paymentIntent.findUnique({ where: { providerOrderId: other.providerOrderId } })).status).toBe('FAILED');
+  });
+
   it('flags a payment that arrives after the order expired instead of reviving it', async () => {
     const { agent, order, providerOrderId, amount } = await placeOrder();
     await agent.post(`/api/orders/${order.id}/cancel`).send({});

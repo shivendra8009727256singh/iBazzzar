@@ -17,18 +17,41 @@ export function sslFromUrl(sslmode) {
 }
 
 /**
- * True when the database couldn't give us a connection at all: its connection slots are full (hosted plans allow only a
- * few, shared by every app on the server), it is starting up or restarting, or it can't be reached. Nothing ran, so
- * the statement can safely be tried again, and the visitor should be told "busy, try again" rather than "broken".
+ * True when the database couldn't serve the request because of its connections: slots full (hosted plans allow only a
+ * few, shared by every app on the server), starting up or restarting, unreachable, or a connection that broke. The
+ * visitor should be told "busy, try again" rather than "broken".
  */
 export function isConnectionUnavailable(error) {
+  return neverConnected(error) || connectionLost(error);
+}
+
+const causeOf = (error) => error?.meta?.driverAdapterError?.cause ?? error?.cause;
+
+/** No connection was obtained, so the statement certainly never ran: safe to try again, even for writes. */
+function neverConnected(error) {
   if (!error) return false;
-  if (['P1001', 'P1002', 'P1017', 'P2024'].includes(error.code)) return true;
-  const cause = error.meta?.driverAdapterError?.cause ?? error.cause;
-  if (['TooManyConnections', 'DatabaseNotReachable', 'ConnectionClosed'].includes(cause?.kind)) return true;
+  if (['P1001', 'P2024'].includes(error.code)) return true;
+  const cause = causeOf(error);
+  if (['TooManyConnections', 'DatabaseNotReachable'].includes(cause?.kind)) return true;
   // 53300 too many connections, 57P03 starting up / shutting down, 53400 configuration limit exceeded.
-  const code = cause?.originalCode ?? error.code;
-  return ['53300', '57P03', '53400', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'].includes(code);
+  return ['53300', '57P03', '53400', 'ECONNREFUSED'].includes(cause?.originalCode ?? error.code);
+}
+
+/** The connection broke while the statement was in flight: it may or may not have run. */
+function connectionLost(error) {
+  if (!error) return false;
+  if (['P1002', 'P1017'].includes(error.code)) return true;
+  const cause = causeOf(error);
+  if (cause?.kind === 'ConnectionClosed') return true;
+  return ['ECONNRESET', 'ETIMEDOUT'].includes(cause?.originalCode ?? error.code);
+}
+
+// Statements that only read: running one twice changes nothing, so they may be retried after a broken connection too.
+const READS = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
+
+/** Whether a failed statement may be run again: never-connected errors always; broken connections only for reads. */
+export function retryable(error, operation) {
+  return neverConnected(error) || (READS.has(operation) && connectionLost(error));
 }
 
 const RETRY_DELAYS_MS = [150, 400, 1000];
@@ -49,13 +72,14 @@ export function createPrisma({ databaseUrl, poolSize = 10, retryDelays = RETRY_D
   });
   const client = new PrismaClient({ adapter });
   // A statement that couldn't get a connection never ran, so it is tried again a few times with a growing pause
-  // (a brief spike, or the database restarting) before the request fails with "busy" (see errorHandler).
+  // (a brief spike, or the database restarting) before the request fails with "busy" (see errorHandler). A write whose
+  // connection broke mid-way is not repeated: it may already have happened, and doing it twice could duplicate it.
   return client.$extends({
     query: {
-      async $allOperations({ args, query }) {
+      async $allOperations({ operation, args, query }) {
         for (let attempt = 0; ; attempt++) {
           try { return await query(args); } catch (error) {
-            if (attempt >= retryDelays.length || !isConnectionUnavailable(error)) throw error;
+            if (attempt >= retryDelays.length || !retryable(error, operation)) throw error;
             await wait(retryDelays[attempt]);
           }
         }
