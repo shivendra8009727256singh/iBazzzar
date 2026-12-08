@@ -14,10 +14,15 @@ const db = await startDatabase({ dir: resolve(ROOT, '.local', `e2e-${randomUUID(
 const apiPort = await freePort();
 const webPort = await freePort();
 const origin = `http://127.0.0.1:${webPort}`;
+// E2E_RAZORPAY=1 runs against Razorpay TEST mode with the keys from .env (real orders, payments and refunds in the
+// Razorpay test dashboard); otherwise payments are simulated and no network calls leave the machine.
+const razorpay = process.env.E2E_RAZORPAY === '1' ? (await import('dotenv')).parse(await (await import('node:fs/promises')).readFile(resolve(ROOT, '.env'), 'utf8')) : null;
+if (razorpay && !razorpay.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) throw new Error('E2E_RAZORPAY=1 needs Razorpay test keys in .env');
 const env = {
   ...process.env, NODE_ENV: 'development', DATABASE_URL: db.url,
   PORT: String(apiPort), HOST: '127.0.0.1', WEB_ORIGIN: origin, API_ORIGIN: `http://127.0.0.1:${apiPort}`, REDIS_URL: '',
-  DEMO_PAYMENTS: 'true', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '', MAIL_PROVIDER: 'file', MAIL_FILE: resolve(ROOT, '.local', `e2e-mail-${randomUUID()}.jsonl`),
+  DEMO_PAYMENTS: razorpay ? 'false' : 'true', RAZORPAY_KEY_ID: razorpay?.RAZORPAY_KEY_ID ?? '', RAZORPAY_KEY_SECRET: razorpay?.RAZORPAY_KEY_SECRET ?? '',
+  RAZORPAY_WEBHOOK_SECRET: razorpay ? (razorpay.RAZORPAY_WEBHOOK_SECRET || 'e2e-webhook-secret') : '', MAIL_PROVIDER: 'file', MAIL_FILE: resolve(ROOT, '.local', `e2e-mail-${randomUUID()}.jsonl`),
   INTERNAL_API_KEY: (await import('node:crypto')).randomBytes(24).toString('hex'), STORAGE_DRIVER: 'local', MEDIA_DIR: resolve(ROOT, '.local', 'e2e-uploads'), ADMIN_NAME: 'E2E Admin', ADMIN_EMAIL: 'e2e-admin@example.test', ADMIN_PASSWORD: 'Console-Keeper-Phrase-2026', LOG_LEVEL: 'info', REGISTRATIONS_PER_HOUR: '1000',
 };
 let api;

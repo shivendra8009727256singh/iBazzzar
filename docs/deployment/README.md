@@ -101,6 +101,9 @@ Use a separate database, bucket (and Redis, if used) with Razorpay test keys and
 1. Create test keys; set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`.
 2. Add a webhook for `payment.captured`, `order.paid`, `payment.failed` → `/api/payments/webhook`; set `RAZORPAY_WEBHOOK_SECRET`.
 3. Set `DEMO_PAYMENTS=false`. Run a test payment; confirm the order turns Paid and the webhook appears under Admin → Payments.
+4. Check against the real Razorpay test API from a developer machine: `E2E_RAZORPAY=1 node scripts/e2e.mjs razorpay` (uses the
+   keys in `.env`; pays on Razorpay's demo bank page and checks success, failure then retry, webhook-only confirmation and refund).
+5. IP whitelist: optional for test keys. For live keys, add the production server's fixed outbound IP(s) in the Razorpay dashboard.
 
 ## Client IP addresses (rate limits, sign-in alerts, audit log)
 

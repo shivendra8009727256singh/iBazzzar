@@ -22,15 +22,18 @@ export async function payOnline(orderId: string): Promise<'paid' | 'dismissed'> 
   const order = await post<RazorpayOrder>(`/orders/${orderId}/payment`);
   await loadScript();
   return new Promise((resolve, reject) => {
+    // A failed attempt is not the end: Razorpay keeps its window open so the shopper can retry (another bank, UPI, card).
+    // The outcome is decided only when a payment succeeds or the shopper closes the window.
+    let lastFailure: string | null = null;
     const rzp = new window.Razorpay!({
       key: order.key, order_id: order.providerOrderId, amount: order.amount, currency: order.currency, name: order.name, description: order.description,
       prefill: order.prefill, theme: { color: '#092c20' },
       handler: async (r: RazorpayResult) => {
         try { await post(`/orders/${orderId}/payment/verify`, r); resolve('paid'); } catch (e) { reject(e); }
       },
-      modal: { ondismiss: () => resolve('dismissed') },
+      modal: { ondismiss: () => (lastFailure ? reject(new Error(lastFailure)) : resolve('dismissed')) },
     });
-    rzp.on('payment.failed', (r) => reject(new Error(r.error?.description || 'The payment failed. You can try again.')));
+    rzp.on('payment.failed', (r) => { lastFailure = r.error?.description || 'The payment failed. You can try again.'; });
     rzp.open();
   });
 }
