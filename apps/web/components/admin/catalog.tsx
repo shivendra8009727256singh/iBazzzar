@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { ArrowDown, ArrowUp, ImagePlus, Trash2, Merge, Plus } from 'lucide-react';
 import { api, del, patch, post, put, upload } from '@/lib/api';
 import { formatDate, formatMoney, label, pct, rupeesToPaise } from '@/lib/format';
-import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox, Tabs, useFormErrors } from '../ui';
+import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox, Tabs, useFormErrors, ErrorState } from '../ui';
 import { ActionButton, DataTable, Drawer, KV, Loadable, MiniStats, NotesPanel, Panel, Section, Table, attempt, useAdminTable, useOpenParam, useUrlState, type Column, type ListResponse } from './kit';
 import type { Can } from './people';
 
@@ -138,7 +138,7 @@ function ProductDrawer({ id, can, refs, onClose }: { id: string; can: Can; refs?
         <Button size="sm" variant="ghost" onClick={() => setMerge(true)}><Merge size={14} />Merge into…</Button>
         {p.status === 'APPROVED' && <Link href={`/products/${p.slug}`} className="btn btn-ghost btn-sm">View page</Link>}
       </>}>
-      {error && <Alert>{(error as Error).message}</Alert>}
+      {error && <ErrorState compact error={error} onRetry={refetch} />}
       {data && p && <>
         {edit && (
           <Panel title="Edit content" actions={<span className="text-xs text-muted">Saved changes go live immediately</span>}>

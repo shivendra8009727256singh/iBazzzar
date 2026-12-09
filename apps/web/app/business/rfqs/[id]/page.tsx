@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { Paperclip, MessageSquare, Store, Trophy, Repeat2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn, formatDate, formatDateTime, formatMoney, label } from '@/lib/format';
-import { Alert, Badge, Button, ConfirmButton, Spinner, StatusBadge, Textarea } from '@/components/ui';
+import { Alert, Badge, Button, ConfirmButton, Spinner, StatusBadge, Textarea, ErrorState } from '@/components/ui';
 
 type Revision = { revision: number; terms: string; validUntil: string; deliveryDays: number; paymentTerms: string; shippingPaise: number; subtotalPaise: number; taxPaise: number; totalPaise: number; createdAt: string; items: { rfqItemId: string; quantity: number; unitPaise: number; taxRateBps: number }[] };
 type Detail = {
@@ -41,7 +41,7 @@ export default function RfqDetail({ params }: { params: Promise<{ id: string }> 
   const router = useRouter();
   const qc = useQueryClient();
   const { data, error, refetch } = useQuery({ queryKey: ['rfq', id], queryFn: () => api<Detail>(`/business/rfqs/${id}`) });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   const { rfq } = data;
   const quoted = data.quotations.filter((q) => q.current);

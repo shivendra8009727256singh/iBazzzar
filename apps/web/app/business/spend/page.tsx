@@ -6,7 +6,7 @@ import { Users, Layers, TrendingUp } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn, formatMoney } from '@/lib/format';
 import { MonthPicker, downloadCsv, monthName, recentMonths, rupees } from '@/components/business-bits';
-import { Alert, Badge, Empty, PageHeader, Spinner, Stat } from '@/components/ui';
+import { Alert, Badge, Empty, PageHeader, Spinner, Stat, ErrorState } from '@/components/ui';
 
 type Spend = {
   month: string; totalPaise: number; orders: number;
@@ -17,8 +17,8 @@ type Spend = {
 
 export default function SpendPage() {
   const [month, setMonth] = useState(recentMonths()[0]);
-  const { data, error, isFetching } = useQuery({ queryKey: ['business-spend', month], queryFn: () => api<{ spend: Spend }>(`/business/spend?month=${month}`), placeholderData: keepPreviousData });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, isFetching, refetch } = useQuery({ queryKey: ['business-spend', month], queryFn: () => api<{ spend: Spend }>(`/business/spend?month=${month}`), placeholderData: keepPreviousData });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   const s = data.spend;
   const top = Math.max(1, ...s.people.map((p) => p.spendPaise));

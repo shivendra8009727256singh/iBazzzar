@@ -173,7 +173,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <CartProvider>{children}</CartProvider>
-      <Toaster position="top-center" richColors closeButton toastOptions={{ style: { fontFamily: 'var(--font-sans)' } }} />
+      <Toaster position="top-center" closeButton toastOptions={{ className: 'ib-toast', style: { fontFamily: 'var(--font-sans)' } }} />
     </QueryClientProvider>
   );
 }

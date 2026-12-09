@@ -5,7 +5,7 @@ import { Package, Truck, RotateCcw, FileText, FileCheck2, AlertTriangle, IndianR
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
 import { DailyBars } from '@/components/charts';
-import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, Stars } from '@/components/ui';
+import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, Stars, ErrorState } from '@/components/ui';
 import { useIsOwnStore, useStoreBase } from '@/components/store-base';
 
 type Overview = {
@@ -21,8 +21,8 @@ export default function SellerOverview() {
   const b = useStoreBase();
   const ownStore = useIsOwnStore();
   const eyebrow = ownStore ? 'Our store' : 'Seller hub';
-  const { data, error } = useQuery({ queryKey: [b, 'seller-overview'], queryFn: () => api<Overview>(`${b}/overview`) });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, refetch } = useQuery({ queryKey: [b, 'seller-overview'], queryFn: () => api<Overview>(`${b}/overview`) });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   if (data.pending) {
     return (

@@ -5,7 +5,7 @@ import { Wallet, FileText, Landmark } from 'lucide-react';
 import { api } from '@/lib/api';
 import { cn, formatDate, formatMoney } from '@/lib/format';
 import { CreditMeter, DueBadge, type CreditSnapshot } from '@/components/business-bits';
-import { Alert, Empty, PageHeader, Spinner } from '@/components/ui';
+import { Empty, PageHeader, Spinner, ErrorState } from '@/components/ui';
 
 type Credit = CreditSnapshot & {
   open: { orderId: string; number: string; purchaseOrder: string | null; placedBy: string; orderedAt: string; dueAt: string | null; amountPaise: number; daysLeft: number | null; state: string }[];
@@ -13,8 +13,8 @@ type Credit = CreditSnapshot & {
 };
 
 export default function CreditPage() {
-  const { data, error } = useQuery({ queryKey: ['business-credit'], queryFn: () => api<{ credit: Credit }>('/business/credit') });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, refetch } = useQuery({ queryKey: ['business-credit'], queryFn: () => api<{ credit: Credit }>('/business/credit') });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   const c = data.credit;
   return (

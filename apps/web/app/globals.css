@@ -261,3 +261,16 @@
   main { padding: 0 !important; min-height: 0 !important; }
   table { page-break-inside: auto; } tr { page-break-inside: avoid; }
 }
+
+/* Toasts: calm white cards like the in-page messages; the tone shows in the edge and the icon, not in red text. */
+[data-sonner-toast].ib-toast { background: #fff; color: var(--color-ink); border: 1px solid var(--color-line); border-left-width: 3px; box-shadow: var(--shadow-card), 0 12px 32px -16px rgb(9 44 32 / .25); font-size: 14.5px; }
+[data-sonner-toast].ib-toast [data-description] { color: var(--color-muted); }
+[data-sonner-toast].ib-toast[data-type="error"] { border-left-color: var(--color-danger); }
+[data-sonner-toast].ib-toast[data-type="error"] [data-icon] { color: var(--color-danger); }
+[data-sonner-toast].ib-toast[data-type="success"] { border-left-color: var(--color-success); }
+[data-sonner-toast].ib-toast[data-type="success"] [data-icon] { color: var(--color-success); }
+[data-sonner-toast].ib-toast[data-type="warning"] { border-left-color: var(--color-warning); }
+[data-sonner-toast].ib-toast[data-type="warning"] [data-icon] { color: var(--color-warning); }
+[data-sonner-toast].ib-toast[data-type="info"] { border-left-color: var(--color-info); }
+[data-sonner-toast].ib-toast[data-type="info"] [data-icon] { color: var(--color-info); }
+

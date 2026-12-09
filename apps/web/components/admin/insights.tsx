@@ -5,7 +5,7 @@ import { ArrowDownRight, ArrowUpRight, Download, Printer, Info } from 'lucide-re
 import { api } from '@/lib/api';
 import { cn, formatDate, formatMoney, label, pct } from '@/lib/format';
 import { DailyBars, Meter } from '../charts';
-import { Alert, Badge, Spinner, Tabs } from '../ui';
+import { Alert, Badge, Spinner, Tabs, ErrorState } from '../ui';
 import { DateRange, Section, Table, useUrlState } from './kit';
 
 type Summary = { orders: number; gmvPaise: number; averageOrderPaise: number; units: number; customers: number; newCustomers: number; returningCustomers: number; discountPaise: number; taxPaise: number; parcels: number; cancelledParcels: number; cancellationRate: number; returns: number; refunds: number; refundsPaise: number | null; commissionPaise: number | null };
@@ -93,7 +93,7 @@ export function AnalyticsPage() {
         <button type="button" className="btn btn-outline btn-sm min-h-[40px]" onClick={() => window.print()}><Printer size={15} />PDF / print</button>
       </div>}>
       <div className="print:hidden"><Tabs value={mode || 'ALL'} onChange={(v) => set({ mode: v === 'ALL' ? null : v })} items={[{ value: 'ALL', label: 'All channels' }, { value: 'RETAIL', label: 'B2C retail' }, { value: 'BUSINESS', label: 'B2B business' }]} /></div>
-      {query.error ? <Alert>{(query.error as Error).message}</Alert> : !a || !s || !p ? <Spinner label="Crunching the numbers" /> : (
+      {query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : !a || !s || !p ? <Spinner label="Crunching the numbers" /> : (
         <div className={cn('grid gap-6 transition-opacity', query.isFetching && 'opacity-60')}>
           <p className="text-xs text-muted flex items-start gap-1.5"><Info size={14} className="mt-0.5 shrink-0" />{a.definitions}</p>
           <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">

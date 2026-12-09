@@ -31,7 +31,7 @@ export type Estimate = { serviceable: boolean; reason?: string; zone?: string; m
 export type Quote = {
   mode: Mode; lines: QuoteLine[];
   sellers: { sellerId: string; sellerName: string; goodsPaise: number; shippingPaise: number; taxPaise: number | null; totalPaise: number; estimate: Estimate | null; codAllowed: boolean }[];
-  problems: { listingId: string; message: string }[]; coupon: { code: string; description: string } | null;
+  problems: CartProblem[]; coupon: { code: string; description: string } | null;
   subtotalPaise: number; discountPaise: number; shippingPaise: number; codFeePaise: number; platformFeePaise: number; platformFee?: { paise: number; note: string; refundedOnCancellation: boolean }; taxPaise: number | null; totalPaise: number;
   serviceable: boolean; payment: { cod: { available: boolean; feePaise: number; reason: string | null }; bankTransfer: { available: boolean } };
   freeShippingThresholdPaise: number;
@@ -61,3 +61,15 @@ export type ReviewPage = { reviews: Review[]; total: number; page: number; pages
 export type Notification = { id: string; title: string; body: string; link: string | null; read: boolean; createdAt: string };
 export type Ticket = { id: string; number: string; subject: string; orderId: string | null; status: string; createdAt: string; updatedAt: string; customer?: { id: string; name: string; email: string }; messages: { id: string; from: string; authorName: string; body: string; at: string }[] };
 export type Paged<K extends string, T> = { [key in K]: T[] } & { total: number; page: number; pages: number };
+
+/** Something stopping one cart item from being bought as it is, with what is needed to offer a fix next to it. */
+export type CartProblem = {
+  listingId: string; message: string;
+  kind?: 'UNAVAILABLE' | 'MIN_QUANTITY' | 'PACK_SIZE' | 'QUANTITY' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+  name?: string; variantLabel?: string; image?: string; productSlug?: string; sellerName?: string;
+  /** A quantity that would work, if there is one. */
+  suggestedQuantity?: number | null;
+  /** The item can be bought at personal prices without the business minimum. */
+  personalAllowed?: boolean;
+};
+

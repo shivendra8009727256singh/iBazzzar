@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api, patch } from '@/lib/api';
 import { label } from '@/lib/format';
-import { Alert, Button, Field, Input, PageHeader, Spinner, StatusBadge, Textarea, useFormErrors } from '@/components/ui';
+import { Alert, Button, Field, Input, PageHeader, Spinner, StatusBadge, Textarea, useFormErrors, ErrorState } from '@/components/ui';
 import { ImageUploader } from '@/components/image-uploader';
 import { useIsOwnStore, useStoreBase } from '@/components/store-base';
 
@@ -20,7 +20,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
   const router = useRouter();
   const qc = useQueryClient();
   const errors = useFormErrors();
-  const { data, error } = useQuery({ queryKey: [b, 'product-content', id], queryFn: () => api<{ product: Content }>(`${b}/products/${id}`).then((r) => r.product) });
+  const { data, error, refetch } = useQuery({ queryKey: [b, 'product-content', id], queryFn: () => api<{ product: Content }>(`${b}/products/${id}`).then((r) => r.product) });
   const [form, setForm] = useState<{ name: string; description: string; highlights: string; hsnCode: string; images: string[]; specs: { k: string; v: string }[] } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -30,7 +30,7 @@ export default function EditProductPage({ params }: { params: Promise<{ id: stri
     }
   }, [data, form]);
 
-  if (error) return <Alert>{(error as Error).message} <Link href={`${b}/products`} className="underline">Back to products</Link></Alert>;
+  if (error) return <ErrorState error={error} onRetry={refetch} action={<Link href={`${b}/products`} className="btn btn-ghost btn-sm">Back to products</Link>} />;
   if (!data || !form) return <Spinner />;
   const rejected = data.status === 'REJECTED';
 

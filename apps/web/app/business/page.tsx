@@ -7,7 +7,7 @@ import type { Order } from '@/lib/types';
 import { formatDate, formatMoney } from '@/lib/format';
 import { OrderRow } from '@/components/order-bits';
 import { CreditMeter, type CreditSnapshot } from '@/components/business-bits';
-import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge } from '@/components/ui';
+import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, ErrorState } from '@/components/ui';
 
 type Overview = {
   organization: { legalName: string; tradeName: string | null; status: string; gstin: string | null; approvalThresholdPaise: number; creditApproved: boolean; allowedTerms: string };
@@ -20,8 +20,8 @@ type Overview = {
 };
 
 export default function BusinessOverview() {
-  const { data, error } = useQuery({ queryKey: ['business-overview'], queryFn: () => api<Overview>('/business/overview') });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, refetch } = useQuery({ queryKey: ['business-overview'], queryFn: () => api<Overview>('/business/overview') });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   const o = data.organization;
   return (

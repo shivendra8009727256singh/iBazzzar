@@ -2,7 +2,7 @@
 import { forwardRef, useId, useState, cloneElement, isValidElement } from 'react';
 import Link from 'next/link';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Star, X, Loader2, ChevronLeft, ChevronRight, Inbox } from 'lucide-react';
+import { Star, X, Loader2, ChevronLeft, ChevronRight, Inbox, CircleAlert, TriangleAlert, CircleCheck, Info, RotateCw, Lock, SearchX, WifiOff, Clock } from 'lucide-react';
 import { cn, formatMoney, label as toLabel, percentOff, STATUS_TONE } from '@/lib/format';
 import { ApiError } from '@/lib/api';
 import { BrandLoader } from './brand-loader';
@@ -62,12 +62,67 @@ export function useFormErrors() {
   };
 }
 
-export function Alert({ tone = 'danger', title, children }: { tone?: 'danger' | 'warning' | 'success' | 'info'; title?: string; children?: React.ReactNode }) {
-  const tones = { danger: 'bg-danger-bg text-danger border-danger/25', warning: 'bg-warning-bg text-warning border-warning/25', success: 'bg-success-bg text-success border-success/25', info: 'bg-info-bg text-info border-info/25' };
+const ALERT_TONES = {
+  danger: { icon: CircleAlert, bar: 'border-l-danger', chip: 'bg-danger-bg text-danger' },
+  warning: { icon: TriangleAlert, bar: 'border-l-warning', chip: 'bg-warning-bg text-warning' },
+  success: { icon: CircleCheck, bar: 'border-l-success', chip: 'bg-success-bg text-success' },
+  info: { icon: Info, bar: 'border-l-info', chip: 'bg-info-bg text-info' },
+} as const;
+
+/**
+ * A message box used everywhere (forms, panels, notices). Calm and readable: white card, a coloured edge and icon for
+ * the tone, text in the normal ink colour (red text is hard to read and feels alarming). Optional action on the right.
+ */
+export function Alert({ tone = 'danger', title, children, action, className }: { tone?: keyof typeof ALERT_TONES; title?: string; children?: React.ReactNode; action?: React.ReactNode; className?: string }) {
+  const t = ALERT_TONES[tone];
+  const Icon = t.icon;
   return (
-    <div role={tone === 'danger' ? 'alert' : 'status'} className={cn('rounded-xl border px-4 py-3 text-[14.5px]', tones[tone])}>
-      {title && <p className="font-semibold">{title}</p>}
-      {children && <div className={title ? 'mt-0.5' : ''}>{children}</div>}
+    <div role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex items-start gap-3 rounded-xl border border-line border-l-[3px] bg-white px-4 py-3 text-[14.5px] leading-relaxed text-ink shadow-card', t.bar, className)}>
+      <span className={cn('mt-px grid size-6 shrink-0 place-items-center rounded-full', t.chip)} aria-hidden><Icon size={15} strokeWidth={2.25} /></span>
+      <div className="min-w-0 flex-1">
+        {title && <p className="font-semibold text-ink">{title}</p>}
+        {children && <div className={cn('text-ink/80 [&_a]:font-semibold [&_a]:text-forest', title && 'mt-0.5')}>{children}</div>}
+      </div>
+      {action && <div className="shrink-0 self-center">{action}</div>}
+    </div>
+  );
+}
+
+/** What to call a failure, from the server's status (or a lost connection). */
+function describeError(error: unknown) {
+  const status = error instanceof ApiError ? error.status : 0;
+  const message = error instanceof Error && error.message ? error.message : 'Please try again in a moment.';
+  if (status === 401 || status === 403) return { icon: Lock, title: 'You don’t have access to this', message, retry: false };
+  if (status === 404) return { icon: SearchX, title: 'We couldn’t find this', message, retry: false };
+  if (status === 429 || status === 503) return { icon: Clock, title: 'We’re a little busy', message, retry: true };
+  if (error instanceof ApiError && status === 0) return { icon: WifiOff, title: 'You seem to be offline', message: 'Check your internet connection and try again.', retry: true };
+  return { icon: TriangleAlert, title: 'This couldn’t load', message, retry: true };
+}
+
+/**
+ * Shown in place of a page or panel whose data couldn't load: an icon, a clear heading, the reason, and "Try again"
+ * (re-runs the request when onRetry is given, else reloads the page). Use instead of a bare error box.
+ */
+export function ErrorState({ error, onRetry, compact, action }: { error: unknown; onRetry?: () => unknown; compact?: boolean; action?: React.ReactNode }) {
+  const d = describeError(error);
+  const Icon = d.icon;
+  const [busy, setBusy] = useState(false);
+  const retry = async () => {
+    if (!onRetry) { window.location.reload(); return; }
+    setBusy(true);
+    try { await onRetry(); } finally { setBusy(false); }
+  };
+  return (
+    <div role="alert" className={cn('flex flex-col items-center text-center rounded-2xl border border-line bg-white shadow-card', compact ? 'px-5 py-8' : 'px-6 py-14')}>
+      <span className="grid size-12 place-items-center rounded-2xl bg-mint text-forest" aria-hidden><Icon size={24} /></span>
+      <h2 className={cn('mt-4 text-ink', compact ? 'text-lg' : 'text-xl')}>{d.title}</h2>
+      <p className="mt-1.5 max-w-md text-[14.5px] text-muted">{d.message}</p>
+      {(d.retry || action) && (
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          {d.retry && <Button variant="outline" size="sm" loading={busy} onClick={retry}><RotateCw size={15} />Try again</Button>}
+          {action}
+        </div>
+      )}
     </div>
   );
 }

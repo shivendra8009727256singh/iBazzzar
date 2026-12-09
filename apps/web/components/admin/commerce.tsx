@@ -8,7 +8,7 @@ import { indianStates } from '@ibazzzar/shared';
 import { api, del, patch, post } from '@/lib/api';
 import type { Order } from '@/lib/types';
 import { formatDate, formatDateTime, formatMoney, label, PAYMENT_TEXT, ORDER_STATUS_TEXT, rupeesToPaise, pct } from '@/lib/format';
-import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox } from '../ui';
+import { Alert, Badge, Button, ConfirmButton, Field, Input, Modal, Select, StatusBadge, Textarea, Checkbox, ErrorState } from '../ui';
 import { ActionButton, DataTable, Drawer, Loadable, SummaryCards, MiniStats, NotesPanel, Panel, Section, Table, Timeline, attempt, useAdminTable, useOpenParam, useUrlState, type Column, type ListResponse } from './kit';
 import type { Can } from './people';
 
@@ -105,7 +105,7 @@ function OrderDrawer({ id, can, onClose }: { id: string; can: Can; onClose: () =
         {finance && data.actions.confirmBankTransfer && <ActionButton label="Confirm bank transfer" title="Confirm the bank transfer" body="Only after matching the UTR on the bank statement." reason={false} confirmLabel="Confirm payment" fields={(st, set) => <Field label="Bank UTR / reference"><Input value={st.utr ?? ''} onChange={(e) => set({ utr: e.target.value.toUpperCase() })} /></Field>} onSubmit={(v) => post(`/admin/orders/${id}/bank-transfer`, { utr: v.utr }).then(done)} />}
         {finance && data.actions.recordTermsPayment && <ActionButton label="Record credit payment" title="Record payment of this credit order" body="When the business has paid its invoice." reason={false} confirmLabel="Record payment" fields={(st, set) => <Field label="Bank UTR or cheque number"><Input value={st.reference ?? ''} onChange={(e) => set({ reference: e.target.value.toUpperCase() })} /></Field>} onSubmit={(v) => post(`/admin/orders/${id}/terms-payment`, { reference: v.reference }).then(done)} />}
       </>}>
-      {error && <Alert>{(error as Error).message}</Alert>}
+      {error && <ErrorState compact error={error} onRetry={refetch} />}
       {data && o && <>
         <MiniStats items={[['Total', formatMoney(o.totalPaise), o.platformFeePaise ? `Platform fee ${formatMoney(o.platformFeePaise)}` : undefined], ['GST', formatMoney(o.taxPaise)], ['Delivery', formatMoney(o.shippingPaise), o.codFeePaise ? `COD fee ${formatMoney(o.codFeePaise)}` : undefined], ['Discount', formatMoney(o.discountPaise)]]} />
         <div className="grid gap-4 md:grid-cols-2">

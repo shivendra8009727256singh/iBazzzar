@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { Search, X, ArrowUp, ArrowDown, ArrowUpDown, Columns3, Download, CalendarRange, StickyNote, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/format';
-import { Pagination, Spinner, Alert, Empty, Button, Field, Textarea, Modal } from '../ui';
+import { Pagination, Spinner, Empty, Button, Field, Textarea, Modal, ErrorState } from '../ui';
 
 // ───────────── Legacy helpers (still used by simpler sections) ─────────────
 /** Fetches a paged admin list with search; shared by sections that don't need the full table. */
@@ -42,8 +42,8 @@ export function Section({ title, description, actions, children }: { title: stri
   );
 }
 
-export function Loadable<T>({ query, children, empty }: { query: { data?: T; error: unknown; isLoading: boolean }; children: (d: T) => React.ReactNode; empty?: (d: T) => boolean }) {
-  if (query.error) return <Alert>{(query.error as Error).message}</Alert>;
+export function Loadable<T>({ query, children, empty }: { query: { data?: T; error: unknown; isLoading: boolean; refetch?: () => unknown }; children: (d: T) => React.ReactNode; empty?: (d: T) => boolean }) {
+  if (query.error) return <ErrorState error={query.error} onRetry={query.refetch} />;
   if (!query.data) return <Spinner />;
   if (empty?.(query.data)) return <div className="card"><Empty title="Nothing to show" /></div>;
   return <>{children(query.data)}</>;
@@ -251,7 +251,7 @@ export function DataTable<T extends { id: string }>({
       </div>
       {summary}
       {bulk && selected.length > 0 && <BulkBar count={selected.length} actions={bulk.actions} onRun={runBulk} onClear={() => setSelected([])} />}
-      {query.error ? <Alert>{(query.error as Error).message}</Alert> : !data || !rows ? <Spinner /> : (
+      {query.error ? <ErrorState compact error={query.error} onRetry={query.refetch} /> : !data || !rows ? <Spinner /> : (
         <>
           <div className={cn('table-wrap transition-opacity', query.isFetching && 'opacity-60')}>
             <table className="table">

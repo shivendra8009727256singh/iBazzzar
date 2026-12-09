@@ -13,7 +13,7 @@ import { ParcelProgress } from '@/components/order-bits';
 import { BuyAgainButton } from '@/components/buy-again';
 import { ReviewComposer } from '@/components/reviews';
 import { payDemo, payOnline } from '@/components/pay';
-import { Alert, Badge, Button, ConfirmButton, Field, Modal, Spinner, StatusBadge, Textarea, useFormErrors } from '@/components/ui';
+import { Alert, Badge, Button, ConfirmButton, Field, Modal, Spinner, StatusBadge, Textarea, useFormErrors, ErrorState } from '@/components/ui';
 
 type Detail = { order: Order; payment: PaymentInfo; bankTransfer: { accountName: string; accountNumber: string; ifsc: string; bankName: string; note: string } | null; returnWindowDays: number };
 
@@ -71,7 +71,7 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
   const qc = useQueryClient();
   const { data, error, refetch } = useQuery({ queryKey: ['order', id], queryFn: () => api<Detail>(`/orders/${id}`) });
   const [paying, setPaying] = useState(false);
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  if (error) return <ErrorState error={error} onRetry={refetch} action={<Link href="/account/orders" className="btn btn-ghost btn-sm">All orders</Link>} />;
   if (!data) return <Spinner />;
   const { order: o, payment } = data;
   const reload = () => { refetch(); qc.invalidateQueries({ queryKey: ['orders'] }); };

@@ -28,9 +28,21 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
   const lines = [];
   for (const [listingId, quantity] of quantities) {
     const l = listings.get(listingId);
-    if (!l || !l.sellable) { problems.push({ listingId, message: 'This item is no longer available' }); continue; }
-    try { assertQuantity(l, quantity, mode); } catch (e) { problems.push({ listingId, message: e.message }); continue; }
-    if (quantity > l.stock) { problems.push({ listingId, message: l.stock ? `Only ${l.stock} left in stock` : 'Out of stock' }); continue; }
+    if (!l || !l.sellable) { problems.push({ listingId, kind: 'UNAVAILABLE', message: 'This item is no longer available' }); continue; }
+    // Each problem says what the item is and, when a different quantity would work, which one, so the cart can offer
+    // a one-tap fix next to the item instead of only an error.
+    const item = { listingId, name: l.name, variantLabel: l.variantLabel, image: l.image, productSlug: l.productSlug, sellerName: l.sellerName };
+    try { assertQuantity(l, quantity, mode); } catch (e) {
+      const pack = Math.max(1, l.bulkPackUnits || 1);
+      const valid = mode === 'BUSINESS' ? Math.ceil(Math.max(quantity, l.moq || 1) / pack) * pack : null;
+      const kind = mode === 'BUSINESS' && quantity < (l.moq || 1) ? 'MIN_QUANTITY' : mode === 'BUSINESS' && pack > 1 ? 'PACK_SIZE' : 'QUANTITY';
+      problems.push({ ...item, kind, message: e.message, suggestedQuantity: valid && valid <= l.stock ? valid : null, personalAllowed: mode === 'BUSINESS' });
+      continue;
+    }
+    if (quantity > l.stock) {
+      problems.push({ ...item, kind: l.stock ? 'LOW_STOCK' : 'OUT_OF_STOCK', message: l.stock ? `Only ${l.stock} left in stock` : 'Out of stock', suggestedQuantity: l.stock > 0 && (mode !== 'BUSINESS' || l.stock >= (l.moq || 1)) ? l.stock : null });
+      continue;
+    }
     const { unitPaise, source } = unitPrice(l, quantity, mode, l.promotion?.discountBps ?? 0);
     lines.push({
       listingId, quantity, unitPaise, priceSource: source, lineTotalPaise: unitPaise * quantity,

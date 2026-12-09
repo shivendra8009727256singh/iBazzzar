@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { cn, formatDate, formatMoney, label } from '@/lib/format';
 import { DocActions, MonthPicker, downloadCsv, monthName, recentMonths, rupees } from '@/components/business-bits';
 import { Logo } from '@/components/logo';
-import { Alert, Spinner, StatusBadge } from '@/components/ui';
+import { Spinner, StatusBadge, ErrorState } from '@/components/ui';
 
 type Statement = {
   month: string; from: string; to: string; generatedAt: string;
@@ -19,8 +19,8 @@ const METHOD: Record<string, string> = { CREDIT_TERMS: 'Credit terms', BANK_TRAN
 
 export default function StatementPage() {
   const [month, setMonth] = useState(recentMonths()[0]);
-  const { data, error, isFetching } = useQuery({ queryKey: ['business-statement', month], queryFn: () => api<{ statement: Statement }>(`/business/statement?month=${month}`), placeholderData: keepPreviousData });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, isFetching, refetch } = useQuery({ queryKey: ['business-statement', month], queryFn: () => api<{ statement: Statement }>(`/business/statement?month=${month}`), placeholderData: keepPreviousData });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   const s = data.statement;
   const t = s.summary;

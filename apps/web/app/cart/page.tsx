@@ -2,15 +2,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ShoppingBag, Minus, Plus, Trash2, Bookmark, Truck, Tag, Store, ArrowRight, AlertTriangle, MapPin, Check, X } from 'lucide-react';
+import { ShoppingBag, Minus, Plus, Trash2, Bookmark, Truck, Tag, Store, ArrowRight, TriangleAlert, MapPin, Check, X, Receipt } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, post } from '@/lib/api';
 import { formatMoney, cn, percentOff } from '@/lib/format';
-import type { Quote } from '@/lib/types';
+import type { CartProblem, Quote } from '@/lib/types';
 import { useCart } from '@/components/providers';
 import { useQuote } from '@/components/use-quote';
 import { PriceDetails } from '@/components/price-details';
-import { Empty, Alert, Skeleton } from '@/components/ui';
+import { Empty, Skeleton, ErrorState, Button } from '@/components/ui';
 
 function SavedForLater() {
   const { saved, saveForLater, remove } = useCart();
@@ -39,13 +39,44 @@ function SavedForLater() {
   );
 }
 
+/**
+ * An item that can't be bought as it is (below the business minimum, not in packs, short of stock, gone). It stays in
+ * view with the reason and a one-tap fix, instead of the whole cart turning into an error.
+ */
+function NeedsAttention({ problem: p, mode, onQuantity, onPersonal, onRemove }: { problem: CartProblem; mode: string; onQuantity: (q: number) => void; onPersonal: () => void; onRemove: () => void }) {
+  const fix = p.suggestedQuantity && (p.kind === 'MIN_QUANTITY' || p.kind === 'PACK_SIZE' || p.kind === 'QUANTITY' || p.kind === 'LOW_STOCK');
+  return (
+    <li className="p-5">
+      <div className="flex gap-4">
+        {p.image ? (
+          <Link href={p.productSlug ? `/products/${p.productSlug}` : '#'} className="relative size-20 md:size-24 shrink-0 rounded-xl bg-white border border-line overflow-hidden"><Image src={p.image} alt={p.name ?? ''} fill sizes="96px" className="object-contain p-2" unoptimized /></Link>
+        ) : <span className="size-20 md:size-24 shrink-0 rounded-xl bg-mint grid place-items-center text-forest"><ShoppingBag size={26} /></span>}
+        <div className="flex-1 min-w-0">
+          {p.name ? <Link href={p.productSlug ? `/products/${p.productSlug}` : '#'} className="font-semibold hover:text-forest line-clamp-2">{p.name}</Link> : <p className="font-semibold">An item in your cart</p>}
+          {p.variantLabel && p.variantLabel !== 'Standard' && <p className="text-sm text-muted">{p.variantLabel}</p>}
+          {p.sellerName && <p className="text-[12.5px] text-muted mt-0.5">Seller: {p.sellerName}</p>}
+          <p className="mt-2.5 inline-flex items-start gap-2 rounded-lg bg-warning-bg/70 px-3 py-2 text-[13.5px] text-ink">
+            <TriangleAlert size={15} className="text-warning shrink-0 mt-0.5" aria-hidden />
+            <span>{p.message}{p.kind === 'MIN_QUANTITY' || p.kind === 'PACK_SIZE' ? '.' : ''}</span>
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 mt-4">
+        {fix && <Button size="sm" onClick={() => onQuantity(p.suggestedQuantity!)}>Change to {p.suggestedQuantity} unit{p.suggestedQuantity === 1 ? '' : 's'}</Button>}
+        {p.personalAllowed && mode === 'BUSINESS' && <Button size="sm" variant="outline" onClick={onPersonal}>Buy at personal prices</Button>}
+        <Button size="sm" variant="ghost" onClick={onRemove}><Trash2 size={15} />Remove</Button>
+      </div>
+    </li>
+  );
+}
+
 export default function CartPage() {
   const { lines, mode, setMode, setQuantity, remove, saveForLater, ready } = useCart();
   const [coupon, setCoupon] = useState('');
   const [applied, setApplied] = useState<string>();
   const [pincode, setPincode] = useState<string>();
   useEffect(() => { try { const p = localStorage.getItem('ibazzzar.pincode'); if (p) setPincode(p); } catch { /* ignore */ } }, []);
-  const { data: quote, error, isFetching } = useQuote({ lines, mode, couponCode: applied, pincode });
+  const { data: quote, error, isFetching, refetch } = useQuote({ lines, mode, couponCode: applied, pincode });
   // A coupon that stops qualifying (e.g. the cart drops below its minimum) is removed with the reason, and the cart is
   // re-priced without it; otherwise the last good quote (old quantities) would keep showing.
   const [couponNotice, setCouponNotice] = useState<string | null>(null);
@@ -68,7 +99,12 @@ export default function CartPage() {
     );
   }
 
-  const problemFor = (id: string) => quote?.problems.find((p) => p.listingId === id)?.message;
+  // When every item has a problem the server answers with an error listing them (fields.items) instead of a quote.
+  const errorProblems = error instanceof ApiError && Array.isArray(error.fields?.items) ? (error.fields.items as CartProblem[]) : null;
+  const problems: CartProblem[] = quote?.problems ?? errorProblems ?? [];
+  // A real failure (not a coupon or item problem): shown as a retryable state, never as a bare red box.
+  const failed = error && !errorProblems && !(error instanceof ApiError && error.fields?.coupon) ? error : null;
+  const problemFor = (id: string) => problems.find((p) => p.listingId === id)?.message;
   const unknown = quote ? lines.filter((l) => !quote.lines.some((q) => q.listingId === l.listingId) && !problemFor(l.listingId)) : [];
   const count = lines.reduce((s, l) => s + l.quantity, 0);
 
@@ -90,7 +126,7 @@ export default function CartPage() {
                 </div>
               </div>
             </div>
-            {error && !(error instanceof ApiError && error.fields?.coupon) && <Alert>{(error as Error).message}</Alert>}
+            {failed && <ErrorState compact error={failed} onRetry={refetch} />}
 
             {quote?.sellers.map((g) => {
               const sellerLines = quote.lines.filter((l) => l.sellerId === g.sellerId);
@@ -146,13 +182,20 @@ export default function CartPage() {
                 </section>
               );
             })}
-            {quote?.problems.map((p) => (
-              <div key={p.listingId} className="rounded-2xl border border-warning/40 bg-white p-4 flex items-center gap-3">
-                <AlertTriangle size={18} className="text-warning shrink-0" />
-                <p className="flex-1 text-sm">{p.message}</p>
-                <button className="btn btn-outline btn-sm" onClick={() => remove(p.listingId)}>Remove</button>
-              </div>
-            ))}
+            {problems.length > 0 && (
+              <section className="rounded-2xl border border-line border-l-[3px] border-l-warning bg-white shadow-card overflow-hidden" aria-labelledby="attention-title">
+                <header className="px-5 py-3 border-b border-line bg-[#fffbf2]">
+                  <h2 id="attention-title" className="text-[15px] font-semibold flex items-center gap-2"><TriangleAlert size={16} className="text-warning" />Needs your attention ({problems.length})</h2>
+                  <p className="text-[13px] text-muted mt-0.5">{problems.length === 1 ? 'This item' : 'These items'} can’t be ordered as {problems.length === 1 ? 'it is' : 'they are'}. Fix or remove {problems.length === 1 ? 'it' : 'them'} to continue.</p>
+                </header>
+                <ul className="divide-y divide-line">
+                  {problems.map((pr) => (
+                    <NeedsAttention key={pr.listingId} problem={pr} mode={mode}
+                      onQuantity={(q) => setQuantity(pr.listingId, q)} onPersonal={() => setMode('RETAIL')} onRemove={() => remove(pr.listingId)} />
+                  ))}
+                </ul>
+              </section>
+            )}
             {unknown.map((l) => <div key={l.listingId} className="rounded-2xl border border-line bg-white p-4 flex items-center gap-3"><p className="flex-1 text-sm text-muted">An item in your cart is no longer available.</p><button className="btn btn-outline btn-sm" onClick={() => remove(l.listingId)}>Remove</button></div>)}
             {!quote && !error && <Skeleton className="h-64 rounded-2xl" />}
             <SavedForLater />
@@ -176,9 +219,17 @@ export default function CartPage() {
               )}
               {couponError && <p className="error-text mt-2" role="alert">{couponError}</p>}
             </section>
-            <PriceDetails quote={quote} fetching={isFetching}>
-              <Link href="/checkout" aria-disabled={!quote?.lines.length} className={cn('btn btn-primary btn-lg w-full h-13 text-[16px]', !quote?.lines.length && 'pointer-events-none opacity-50')}>Proceed to checkout<ArrowRight size={18} /></Link>
-            </PriceDetails>
+            {!quote && (errorProblems || failed) ? (
+              <section className="rounded-2xl border border-line bg-white shadow-card p-6 text-center" aria-label="Price details">
+                <span className="mx-auto grid size-11 place-items-center rounded-xl bg-mint text-forest"><Receipt size={20} /></span>
+                <p className="mt-3 font-semibold">Your total will appear here</p>
+                <p className="mt-1 text-[13.5px] text-muted">{errorProblems ? 'Sort out the items marked “Needs your attention” to see prices and continue to checkout.' : 'We’ll show the price details as soon as your cart loads.'}</p>
+              </section>
+            ) : (
+              <PriceDetails quote={quote} fetching={isFetching}>
+                <Link href="/checkout" aria-disabled={!quote?.lines.length} className={cn('btn btn-primary btn-lg w-full h-13 text-[16px]', !quote?.lines.length && 'pointer-events-none opacity-50')}>Proceed to checkout<ArrowRight size={18} /></Link>
+              </PriceDetails>
+            )}
           </aside>
         </div>
       </div>

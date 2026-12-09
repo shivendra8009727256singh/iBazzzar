@@ -11,7 +11,7 @@ import {
 import { api, post } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { useSession } from '@/components/providers';
-import { Alert, Button, Spinner } from '@/components/ui';
+import { Alert, Button, Spinner, ErrorState } from '@/components/ui';
 import { GlobalSearch } from '@/components/admin/kit';
 import { BrandLoader } from '@/components/brand-loader';
 import { Logo, LogoMark } from '@/components/logo';
@@ -191,7 +191,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
   if (!user.staffRole) return <div className="container-page py-20 text-center"><h1 className="text-3xl">Staff only</h1><p className="text-muted mt-2">This console is for IBazzzar staff. Your account doesn’t have a staff role.</p><Link href="/" className="btn btn-primary mt-6">Back to the store</Link></div>;
   // Staff tools need two-step sign-in. Until this session has it, the console shows only the setup.
   if (user.mfaRequired) return <TwoStepGate isAdmin={user.roles.includes('ADMIN')} />;
-  if (meta.error) return <div className="container-page py-20"><Alert>{(meta.error as Error).message}</Alert></div>;
+  if (meta.error) return <div className="container-page py-20 max-w-2xl"><ErrorState error={meta.error} onRetry={meta.refetch} /></div>;
   if (!meta.data) return <BrandLoader fullScreen size="lg" label="Loading your permissions" />;
 
   const caps = meta.data.capabilities;

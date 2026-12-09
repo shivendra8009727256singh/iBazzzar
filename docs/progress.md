@@ -282,3 +282,10 @@ simultaneous orders (per customer and overall limit), saved order equals the cou
 - Not yet: IBazzzar's own tax invoice for the platform fee (and the COD fee). The sellers' invoices rightly leave them out; a platform invoice needs IBazzzar's GSTIN.
 - Migration `202612080001_platform_fee` (additive; applied to the development database). Tests: `tests/platform-fee.test.js` (9), `tests/e2e/platform-fee.spec.js`. API tests run with the fee off unless a test asks for it (`createContext({ platformFeePaise })`), so existing totals stay readable.
 - Browser tests: the whole suite comes from one address and had started to hit the per-address rate limits, so `scripts/e2e.mjs` sets `RATE_LIMIT_SCALE=20` (every limit ×20). The API refuses this setting in production (`tests/config.test.js`).
+
+## Calmer, more helpful error messages everywhere — 2026-12-09
+- **Message boxes** (`Alert`, used in about 90 places: forms, admin panels, notices) are now white cards with a coloured edge and icon for the tone; the text stays in the normal ink colour instead of red on pink. Toasts follow the same style (no more red-filled toasts).
+- **Pages or panels that can't load** (customer, business, seller and admin) show `ErrorState`: an icon, a plain heading for what happened ("We couldn't find this", "You don't have access to this", "We're a little busy", "You seem to be offline", "This couldn't load"), the reason, and **Try again** (re-runs the request), plus a way back where useful.
+- **Cart**: an item that can't be ordered as it is (below the business minimum, not in whole packs, short of stock, no longer sold) no longer hides the whole cart behind an error. It stays in view under **Needs your attention** with the reason and a one-tap fix: **Change to N units**, **Buy at personal prices** or **Remove**. The price box explains that the total appears once those items are sorted. The API now sends each problem with the item's name, picture, seller and a quantity that would work.
+- Tests: `tests/catalog-checkout.test.js` (problem details and that the suggested quantity works), `tests/e2e/messages.spec.js`.
+

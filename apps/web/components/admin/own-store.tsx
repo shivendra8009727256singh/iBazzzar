@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { BadgeCheck, Download, Store, Warehouse, TrendingUp } from 'lucide-react';
 import { api, patch, post } from '@/lib/api';
 import { formatMoney, cn } from '@/lib/format';
-import { Alert, Badge, Button, Checkbox, Field, Input, Select, Spinner, Textarea, useFormErrors } from '../ui';
+import { Alert, Badge, Button, Checkbox, Field, Input, Select, Spinner, Textarea, useFormErrors, ErrorState } from '../ui';
 import { PostalFields, TaxFields, cleanTax, type Postal, type TaxIdentity } from '../business-fields';
 import { StoreBaseProvider } from '../store-base';
 import { downloadCsv, MonthPicker } from '../business-bits';
@@ -140,8 +140,8 @@ type Profit = {
 function ProfitPage() {
   const [month, setMonth] = useState(() => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 7));
   const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  const { data, error } = useQuery({ queryKey: ['admin', 'own-store', 'profit', month], queryFn: () => api<Profit>(`/admin/own-store/profit?from=${month}-01&to=${last}`) });
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, refetch } = useQuery({ queryKey: ['admin', 'own-store', 'profit', month], queryFn: () => api<Profit>(`/admin/own-store/profit?from=${month}-01&to=${last}`) });
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   const s = data?.summary;
   const csv = () => data && downloadCsv(`own-store-profit-${month}.csv`, [
     ['Product', 'Variant', 'SKU', 'Units', 'Sales incl. GST (₹)', 'Sales excl. GST (₹)', 'Purchase cost (₹)', 'Gross profit (₹)'],
@@ -178,8 +178,8 @@ function ProfitPage() {
 /** The own store's screens, by console path: store, store/products, store/products/new, store/orders, … */
 export function OwnStore({ path }: { path: string }) {
   const qc = useQueryClient();
-  const { data, error } = useOwnStore();
-  if (error) return <Alert>{(error as Error).message}</Alert>;
+  const { data, error, refetch } = useOwnStore();
+  if (error) return <ErrorState error={error} onRetry={refetch} />;
   if (!data) return <Spinner />;
   if (!data.store) {
     if (path !== 'store') return <Alert tone="info" title="The store isn’t set up yet">Set it up first under <Link href="/admin/store" className="underline font-semibold">Our store → Overview</Link>.</Alert>;

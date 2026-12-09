@@ -50,6 +50,23 @@ describe('Catalogue', () => {
 });
 
 describe('Quote', () => {
+  it('a cart item that can’t be bought as it is comes back with what it is and a quantity that would work', async () => {
+    const l = await ctx.prisma.sellerListing.findFirst({ where: { status: 'APPROVED', moq: { gt: 1 }, variant: { product: { status: 'APPROVED' } } }, include: { inventory: true } });
+    await ctx.prisma.inventoryBalance.updateMany({ where: { listingId: l.id }, data: { onHand: 1000 } });
+    const res = await ctx.agent().post('/api/cart/quote').send({ items: [{ listingId: l.id, quantity: 1 }], mode: 'BUSINESS' });
+    expect(res.status).toBe(409); // nothing in the cart can be priced: the problems come back as the error's items
+    const [problem] = res.body.fields.items;
+    const pack = Math.max(1, l.bulkPackUnits);
+    expect(problem).toMatchObject({ listingId: l.id, kind: 'MIN_QUANTITY', personalAllowed: true, suggestedQuantity: Math.ceil(l.moq / pack) * pack });
+    expect(problem.name).toBeTruthy();
+    expect(problem.image).toBeTruthy();
+    expect(problem.message).toMatch(/minimum order/);
+    // The suggested quantity really works.
+    const fixed = await ctx.agent().post('/api/cart/quote').send({ items: [{ listingId: l.id, quantity: problem.suggestedQuantity }], mode: 'BUSINESS' });
+    expect(fixed.status).toBe(200);
+    expect(fixed.body.quote.problems).toEqual([]);
+  });
+
   it('prices a multi-seller cart with per-seller shipping and the right GST split', async () => {
     const headphones = await ctx.listing('aura-wireless-headphones'); // Pune seller, GST registered
     const lamp = await ctx.listing('arc-desk-lamp'); // Bengaluru seller, not GST registered

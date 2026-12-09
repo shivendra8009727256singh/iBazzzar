@@ -11,7 +11,7 @@ import {
 import { api } from '@/lib/api';
 import { cn, formatDate, formatDateTime, formatMoney, label } from '@/lib/format';
 import { useSession } from '../providers';
-import { Alert, StatusBadge } from '../ui';
+import { Alert, StatusBadge, ErrorState } from '../ui';
 import type { Can } from './people';
 
 type Win = { orders: number; buyers: number; gmvPaise: number | null; awaitingPayment: number };
@@ -143,7 +143,7 @@ export function Dashboard({ can }: { can: Can }) {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
-  if (main.error) return <Alert>{(main.error as Error).message}</Alert>;
+  if (main.error) return <ErrorState error={main.error} onRetry={main.refetch} />;
   if (!d) return <DashboardSkeleton />;
 
   const queue = ([
