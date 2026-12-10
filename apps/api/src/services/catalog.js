@@ -1,6 +1,7 @@
 // Catalogue reads. Search, filtering, sorting and pagination run in PostgreSQL; nothing loads whole tables.
 import { Prisma } from '../lib/db.js';
 import { toPaise } from '../lib/db.js';
+import { dealSplit } from '../../../../packages/shared/src/index.js';
 
 export const DEFAULT_GST_BPS = 1800;
 
@@ -56,8 +57,11 @@ export function taxRateOf(product) {
 }
 
 /** Flattens a listing row (with listingInclude) into the shape pricing and the API use. */
-export function shapeListing(row, promotion) {
+export function shapeListing(row, live) {
   const product = row.variant.product;
+  // An IBazzzar sale shows its price only while what's left of its budget covers IBazzzar's share of one unit,
+  // so a product page never shows a price the cart can't give.
+  const promotion = live && live.budgetPaise != null && live.budgetPaise - live.committedPaise < dealSplit(toPaise(row.pricePaise), live.discountBps, live.kind === 'EVENT' ? live.platformShareBps : 0).platformPaise ? null : live;
   const onHand = row.inventory.reduce((s, b) => s + b.onHand, 0);
   const reserved = row.inventory.reduce((s, b) => s + b.reserved, 0);
   const pricePaise = toPaise(row.pricePaise);
@@ -189,7 +193,8 @@ export async function searchCatalog(db, filters, { take, skip }) {
       SELECT COALESCE(MAX(p."discountBps"), 0) AS deal_bps
       FROM promotion_items pi JOIN promotions p ON p.id = pi."promotionId"
       WHERE pi."listingId" = l.id AND pi.status = 'APPROVED' AND p.active AND p."stoppedAt" IS NULL AND p."startsAt" <= now() AND p."endsAt" > now()
-        AND (p."budgetPaise" IS NULL OR p."committedPaise" < p."budgetPaise")
+        AND (p."budgetPaise" IS NULL OR p."budgetPaise" - p."committedPaise" >= floor(floor(l."pricePaise" * p."discountBps" / 10000) * p."platformShareBps" / 10000))
+        AND (p."budgetPaise" IS NULL OR p."committedPaise" < p."budgetPaise" OR p."platformShareBps" = 0)
     ) promo
     CROSS JOIN LATERAL (
       SELECT l."pricePaise" - floor(l."pricePaise" * promo.deal_bps / 10000) AS effective,

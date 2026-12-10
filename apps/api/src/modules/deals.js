@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { DomainError, dealSplit, money } from '../../../../packages/shared/src/index.js';
 import { uuid } from '../../../../packages/validation/src/index.js';
 import { requireAuth, requireStaff } from '../http/middleware.js';
-import { transaction, toPaise } from '../lib/db.js';
+import { transaction, toPaise, Prisma } from '../lib/db.js';
 import { audit, notify, notifyStoreOwners } from '../lib/audit.js';
 import { getSetting, putSetting } from '../services/settings.js';
 import { loadListings, publicListing } from '../services/catalog.js';
@@ -25,15 +25,16 @@ const productOf = (l) => ({
 });
 const itemInclude = { listing: { include: { inventory: true, store: { select: { id: true, name: true } }, variant: { select: { label: true, product: { select: { name: true, media: { take: 1, orderBy: { sortOrder: 'asc' }, select: { url: true } } } } } } } } };
 
-/** Sales a deal brought in, from the orders themselves (cancelled parcels left out). */
-async function dealSales(db, promotionIds) {
+/** Sales a deal brought in, from the orders themselves (cancelled parcels left out); for one store only if given. */
+async function dealSales(db, promotionIds, storeId = null) {
   if (!promotionIds.length) return new Map();
+  const store = storeId ? Prisma.sql`AND so."storeId" = ${storeId}::uuid` : Prisma.empty;
   const rows = await db.$queryRaw`
     SELECT oi."promotionId" AS id, COUNT(DISTINCT oi."orderId")::int AS orders, COALESCE(SUM(oi.quantity), 0)::int AS units,
            COALESCE(SUM(oi."lineTotalPaise"), 0)::bigint AS sales, COALESCE(SUM(oi."dealDiscountPaise"), 0)::bigint AS discount,
            COALESCE(SUM(oi."dealSupportPaise"), 0)::bigint AS support
       FROM order_items oi JOIN seller_orders so ON so.id = oi."sellerOrderId" JOIN orders o ON o.id = oi."orderId"
-     WHERE oi."promotionId" = ANY(${promotionIds}::uuid[]) AND so.status <> 'CANCELLED' AND o.status NOT IN ('CANCELLED', 'AWAITING_PAYMENT')
+     WHERE oi."promotionId" = ANY(${promotionIds}::uuid[]) AND so.status <> 'CANCELLED' AND o.status NOT IN ('CANCELLED', 'AWAITING_PAYMENT') ${store}
      GROUP BY oi."promotionId"`;
   return new Map(rows.map((r) => [r.id, { orders: r.orders, units: r.units, salesPaise: Number(r.sales), discountPaise: Number(r.discount), supportPaise: Number(r.support) }]));
 }
@@ -61,7 +62,8 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
       prisma.promotion.findMany({ where: { kind: 'SELLER', storeId: req.storeId }, orderBy: { startsAt: 'desc' }, take: 100, include: { items: { include: itemInclude } } }),
       prisma.promotion.findMany({ where: { kind: 'EVENT', stoppedAt: null, endsAt: { gt: now } }, orderBy: { startsAt: 'asc' }, include: { items: { where: { listing: { storeId: req.storeId } }, include: itemInclude } } }),
     ]);
-    const sales = await dealSales(prisma, [...mine, ...events].map((p) => p.id));
+    // A seller sees only their own sales, also in an IBazzzar sale shared with other sellers.
+    const sales = await dealSales(prisma, [...mine, ...events].map((p) => p.id), req.storeId);
     const view = (p) => ({
       id: p.id, kind: p.kind, name: p.name, description: p.description, discountBps: p.discountBps, startsAt: p.startsAt, endsAt: p.endsAt,
       state: dealState(p, now), stopReason: p.stopReason, allowCoupons: p.allowCoupons, bannerUrl: p.bannerUrl,
@@ -190,7 +192,7 @@ const eventSchema = z.object({
 }).refine((e) => !e.platformShareBps || (e.budgetPaise ?? 0) > 0, { message: 'Set a budget for IBazzzar’s share', path: ['budgetPaise'] });
 
 const rulesSchema = z.object({
-  sellerMinDiscountBps: bps.min(100).max(9000), maxDiscountBps: bps.min(100).max(9500), sellerMaxDays: z.number().int().min(1).max(31),
+  sellerMinDiscountBps: bps.min(100).max(9000), maxDiscountBps: bps.min(100).max(9000), sellerMaxDays: z.number().int().min(1).max(31),
   maxStartAheadDays: z.number().int().min(1).max(90), priceLookbackDays: z.number().int().min(7).max(90), minStock: z.number().int().min(1).max(1000),
   heroSlots: z.number().int().min(1).max(8), heroMinRating: z.number().min(0).max(5), heroMinStock: z.number().int().min(1).max(1000),
 }).partial();

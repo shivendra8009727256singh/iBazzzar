@@ -8,6 +8,7 @@ import { api, patch, post } from '@/lib/api';
 import { cn, formatDateTime, formatMoney } from '@/lib/format';
 import { Alert, Badge, Button, ConfirmButton, Empty, ErrorState, Field, Input, Modal, PageHeader, Spinner, StatusBadge, Tabs } from '@/components/ui';
 import { useIsOwnStore, useStoreBase } from '@/components/store-base';
+import { useSession } from '@/components/providers';
 
 type DealProduct = { listingId: string; name: string; variantLabel: string; image: string | null; pricePaise: number; stock: number; status: string; note: string | null; dealPricePaise: number };
 type Sales = { orders: number; units: number; salesPaise: number; discountPaise: number; supportPaise: number };
@@ -34,6 +35,10 @@ function perUnit(pricePaise: number, discountBps: number, platformShareBps: numb
 export default function SellerDealsPage() {
   const b = useStoreBase();
   const ownStore = useIsOwnStore();
+  const { user } = useSession();
+  // Deals change prices and money, so only the store owner runs them; staff can look.
+  const store = user?.stores.find((x) => x.id === user.activeStoreId) ?? user?.stores[0];
+  const canManage = ownStore || store?.role === 'OWNER';
   const [tab, setTab] = useState<'mine' | 'events'>('mine');
   const [form, setForm] = useState<{ id?: string; name: string; discount: string; start: string; end: string; ids: string[] } | null>(null);
   const [joining, setJoining] = useState<Deal | null>(null);
@@ -55,7 +60,8 @@ export default function SellerDealsPage() {
   return (
     <>
       <PageHeader title="Deals" description={ownStore ? 'Run flash deals on the store’s products and take part in IBazzzar sales.' : 'Run flash deals on your products, and join IBazzzar sales where IBazzzar pays part of the discount.'}
-        actions={tab === 'mine' && <Button onClick={newDeal}><Plus size={16} />New deal</Button>} />
+        actions={tab === 'mine' && canManage && <Button onClick={newDeal}><Plus size={16} />New deal</Button>} />
+      {!canManage && <Alert tone="info" className="mb-4">Only the store owner can create deals or join IBazzzar sales. You can see them here.</Alert>}
       <Tabs value={tab} onChange={setTab} items={[{ value: 'mine', label: 'My deals', count: deals.filter((d) => ['LIVE', 'SCHEDULED'].includes(d.state)).length }, { value: 'events', label: 'IBazzzar sales', count: events.length }]} />
 
       {tab === 'mine' ? (
@@ -64,18 +70,18 @@ export default function SellerDealsPage() {
             You choose the products, the discount ({pctOf(rules.minDiscountBps)}–{pctOf(rules.maxDiscountBps)}) and the time (up to {rules.maxDays} days, starting within {rules.maxStartAheadDays} days). You fund the whole discount: you’re paid the deal price, and commission is on the deal price.
             The discount is measured from the product’s lowest price in the last {rules.lookbackDays} days, and its price and MRP can’t go up while it’s in a deal.
           </Alert>
-          {deals.length === 0 && <div className="card"><Empty icon={<Zap size={26} />} title="No deals yet" body="Put a few products on a time-limited discount. Good deals can be featured on the Deals page." action={<Button onClick={newDeal}><Plus size={16} />Create your first deal</Button>} /></div>}
+          {deals.length === 0 && <div className="card"><Empty icon={<Zap size={26} />} title="No deals yet" body="Put a few products on a time-limited discount. Good deals can be featured on the Deals page." action={canManage ? <Button onClick={newDeal}><Plus size={16} />Create your first deal</Button> : undefined} /></div>}
           {groups.filter(([, list]) => list.length).map(([title, list]) => (
             <section key={title} aria-label={title} className="grid gap-3">
               <h2 className="text-lg">{title} <span className="text-muted font-normal">({list.length})</span></h2>
-              {list.map((d) => <DealCard key={d.id} deal={d} b={b} onEdit={() => setForm({ id: d.id, name: d.name, discount: String(d.discountBps / 100), start: localInput(new Date(d.startsAt)), end: localInput(new Date(d.endsAt)), ids: d.products.map((p) => p.listingId) })} onChanged={refresh} />)}
+              {list.map((d) => <DealCard key={d.id} deal={d} b={b} canManage={canManage} onEdit={() => setForm({ id: d.id, name: d.name, discount: String(d.discountBps / 100), start: localInput(new Date(d.startsAt)), end: localInput(new Date(d.endsAt)), ids: d.products.map((p) => p.listingId) })} onChanged={refresh} />)}
             </section>
           ))}
         </div>
       ) : (
         <div className="grid gap-4">
           {events.length === 0 && <div className="card"><Empty icon={<Megaphone size={26} />} title="No IBazzzar sales open right now" body="When IBazzzar plans a sale, it appears here with its discount and how the cost is shared. You choose whether to take part." /></div>}
-          {events.map((e) => <EventCard key={e.id} event={e} b={b} onJoin={() => setJoining(e)} onChanged={refresh} />)}
+          {events.map((e) => <EventCard key={e.id} event={e} b={b} canManage={canManage} onJoin={() => setJoining(e)} onChanged={refresh} />)}
         </div>
       )}
 
@@ -104,7 +110,7 @@ function SalesStrip({ s, event }: { s: Sales; event?: boolean }) {
   return <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 mt-3">{items.map(([k, v]) => <div key={k} className="rounded-xl bg-cream px-3 py-2"><dt className="text-[11px] text-muted">{k}</dt><dd className="text-sm font-semibold tabular-nums">{v}</dd></div>)}</dl>;
 }
 
-function DealCard({ deal: d, b, onEdit, onChanged }: { deal: Deal; b: string; onEdit: () => void; onChanged: () => void }) {
+function DealCard({ deal: d, b, canManage, onEdit, onChanged }: { deal: Deal; b: string; canManage: boolean; onEdit: () => void; onChanged: () => void }) {
   const end = async () => {
     const r = await post<{ removed: boolean }>(`${b}/deals/${d.id}/end`);
     toast.success(r.removed ? 'Deal cancelled' : 'Deal ended. Prices are back to normal.');
@@ -117,7 +123,7 @@ function DealCard({ deal: d, b, onEdit, onChanged }: { deal: Deal; b: string; on
           <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold">{d.name}</h3><StatusBadge status={d.state} text={STATE_TEXT[d.state]} /><Badge tone="danger">{pctOf(d.discountBps)} off</Badge></div>
           <p className="text-sm text-muted mt-1 flex items-center gap-1.5"><CalendarClock size={14} />{formatDateTime(d.startsAt)} – {formatDateTime(d.endsAt)}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={cn('flex flex-wrap gap-2', !canManage && 'hidden')}>
           {d.state === 'SCHEDULED' && <Button size="sm" variant="outline" onClick={onEdit}>Edit</Button>}
           {d.state === 'SCHEDULED' && <ConfirmButton danger title={`Cancel “${d.name}”?`} body="It hasn’t started, so nothing changes for shoppers." confirmLabel="Cancel deal" onConfirm={end}>Cancel</ConfirmButton>}
           {d.state === 'LIVE' && <ConfirmButton danger title={`End “${d.name}” now?`} body="Prices go back to normal straight away. Orders already placed keep their deal price." confirmLabel="End now" onConfirm={end}>End now</ConfirmButton>}
@@ -130,10 +136,10 @@ function DealCard({ deal: d, b, onEdit, onChanged }: { deal: Deal; b: string; on
   );
 }
 
-function EventCard({ event: e, b, onJoin, onChanged }: { event: Deal; b: string; onJoin: () => void; onChanged: () => void }) {
+function EventCard({ event: e, b, canManage, onJoin, onChanged }: { event: Deal; b: string; canManage: boolean; onJoin: () => void; onChanged: () => void }) {
   const ex = perUnit(100000, e.discountBps, e.platformShareBps);
   const withdraw = async (listingId: string) => { await post(`${b}/events/${e.id}/withdraw`, { listingId }); toast.success('Taken out of the sale'); onChanged(); };
-  const open = ['SCHEDULED', 'LIVE'].includes(e.state);
+  const open = canManage && ['SCHEDULED', 'LIVE'].includes(e.state);
   return (
     <article className="card overflow-hidden" aria-label={e.name}>
       <div className="relative bg-[linear-gradient(120deg,#5c1010_0%,#b42318_55%,#e0892b_100%)] text-white p-5">
@@ -162,7 +168,7 @@ function EventCard({ event: e, b, onJoin, onChanged }: { event: Deal; b: string;
               <ProductLine key={p.listingId} p={p}>
                 <span className="flex flex-col items-end gap-1">
                   <StatusBadge status={p.status} text={{ PENDING: 'Waiting for approval', APPROVED: 'In the sale', REJECTED: 'Not accepted', WITHDRAWN: 'Taken out' }[p.status]} />
-                  {(p.status === 'PENDING' || (p.status === 'APPROVED' && e.state === 'SCHEDULED')) && <button type="button" className="text-xs link" onClick={() => withdraw(p.listingId)}>Take out</button>}
+                  {canManage && (p.status === 'PENDING' || (p.status === 'APPROVED' && e.state === 'SCHEDULED')) && <button type="button" className="text-xs link" onClick={() => withdraw(p.listingId)}>Take out</button>}
                 </span>
               </ProductLine>
             ))}</ul>

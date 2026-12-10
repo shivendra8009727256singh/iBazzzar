@@ -430,16 +430,21 @@ const withFee = (reason, fee) => (fee ? `${reason} (includes ${money(fee)} platf
  * pre-coupon price, and IBazzzar's sale support), and the commission charged on that. The last units back reverse
  * whatever commission is left, so partial returns never leave a paisa behind.
  */
-async function reverseEarnings(tx, { order, sellerOrder, salePaise, supportPaise, reason }) {
+async function reverseEarnings(tx, { order, sellerOrder, salePaise, supportPaise, final = false, reason }) {
   const booked = await tx.settlementEntry.findMany({ where: { sellerOrderId: sellerOrder.id, kind: { in: ['SALE', 'COMMISSION', 'COMMISSION_REVERSAL', 'REFUND_ADJUSTMENT'] } } });
   const sum = (k) => booked.filter((e) => e.kind === k).reduce((s, e) => s + toPaise(e.amountPaise), 0);
   const sale = sum('SALE');
   if (!sale) return; // not booked yet (or IBazzzar's own store): nothing to reverse
   const charged = -sum('COMMISSION');
   const commissionLeft = charged - sum('COMMISSION_REVERSAL');
-  const value = salePaise + supportPaise;
   const reversedBefore = -sum('REFUND_ADJUSTMENT');
-  const commissionBack = reversedBefore + value >= sale ? commissionLeft : Math.min(commissionLeft, Math.round((charged * value) / sale));
+  // Never take back more than the seller was credited for the parcel (a staff refund may already have taken part).
+  let room = Math.max(0, sale - reversedBefore);
+  salePaise = Math.min(salePaise, room); room -= salePaise;
+  supportPaise = Math.min(supportPaise, room);
+  const value = salePaise + supportPaise;
+  // The parcel's last units back reverse whatever commission is left; earlier ones their share of it.
+  const commissionBack = final || reversedBefore + value >= sale ? commissionLeft : Math.min(commissionLeft, Math.round((charged * value) / sale));
   const base = { storeId: sellerOrder.storeId, orderId: order.id, sellerOrderId: sellerOrder.id, demo: booked[0].demo };
   if (salePaise) await tx.settlementEntry.create({ data: { ...base, kind: 'REFUND_ADJUSTMENT', amountPaise: -salePaise, note: reason } });
   if (supportPaise) await tx.settlementEntry.create({ data: { ...base, kind: 'REFUND_ADJUSTMENT', amountPaise: -supportPaise, note: `IBazzzar sale support returned: ${reason}` } });
@@ -535,10 +540,12 @@ export async function requestReturn(tx, { user, orderId, sellerOrderId, items, r
     if (!listing?.returnable) throw new DomainError(`${item.name} isn’t returnable`, 409);
     const already = await tx.returnItem.aggregate({ where: { orderItemId: item.id, returnRequest: { status: { not: 'REJECTED' } } }, _sum: { quantity: true } });
     if (c.quantity < 1 || c.quantity + (already._sum.quantity ?? 0) > item.quantity) throw new DomainError(`You can return at most ${item.quantity - (already._sum.quantity ?? 0)} of ${item.name}`, 409);
-    lines.push({ item, quantity: c.quantity });
+    lines.push({ item, quantity: c.quantity, before: already._sum.quantity ?? 0 });
   }
   // Refund the share of what the customer paid for those units, including their part of any coupon discount.
-  const refundPaise = lines.reduce((s, { item, quantity }) => s + Math.floor((toPaise(item.totalPaise) * quantity) / item.quantity), 0);
+  // Worked out on the running total, so returning a line in parts refunds exactly its total, not a paisa less.
+  const shareOf = (item, units) => Math.floor((toPaise(item.totalPaise) * units) / item.quantity);
+  const refundPaise = lines.reduce((s, { item, quantity, before }) => s + shareOf(item, before + quantity) - shareOf(item, before), 0);
   const ret = await tx.returnRequest.create({
     data: { orderId: order.id, sellerOrderId: so.id, userId: user.id, reason, refundPaise, items: { create: lines.map(({ item, quantity }) => ({ orderItemId: item.id, quantity })) } },
   });
@@ -582,13 +589,19 @@ export async function receiveReturn(tx, returnId, { storeId, actorId, restockIte
   // The returned units: their sale value at the pre-coupon price and IBazzzar's sale support go back exactly.
   const units = new Map(r.items.map((i) => [i.orderItemId, i.quantity]));
   const returned = r.items.map((i) => i.orderItem);
+  const parcelUnits = (await tx.orderItem.aggregate({ where: { sellerOrderId: so.id }, _sum: { quantity: true } }))._sum.quantity ?? 0;
+  const backBefore = (await tx.returnItem.aggregate({ where: { returnRequest: { sellerOrderId: so.id, status: { in: ['RECEIVED', 'REFUNDED'] }, id: { not: r.id } } }, _sum: { quantity: true } }))._sum.quantity ?? 0;
   const reversal = {
     salePaise: r.items.reduce((s, i) => s + toPaise(i.orderItem.unitPaise) * i.quantity, 0),
     supportPaise: r.items.reduce((s, i) => s + supportFor(i.orderItem, i.quantity), 0),
+    final: backBefore + r.items.reduce((s, i) => s + i.quantity, 0) >= parcelUnits,
   };
   await releaseDealSupport(tx, returned, units);
-  const refund = refundable ? await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(r.refundPaise), reason: `Return: ${r.reason}`, returnId: r.id, units: reversal }) : null;
-  if (!refundable) await reverseEarnings(tx, { order, sellerOrder: so, ...reversal, reason: `Return: ${r.reason}` });
+  // Never more than is still refundable for the parcel (a staff refund may already have covered part of it).
+  const paidBack = toPaise((await tx.refund.aggregate({ where: { orderId: order.id, storeId: so.storeId }, _sum: { amountPaise: true } }))._sum.amountPaise ?? 0);
+  const amount = Math.min(toPaise(r.refundPaise), Math.max(0, toPaise(so.totalPaise) - paidBack));
+  const refund = refundable && amount > 0 ? await createRefund(tx, { order, sellerOrder: so, amountPaise: amount, reason: `Return: ${r.reason}`, returnId: r.id, units: reversal }) : null;
+  if (!refund) await reverseEarnings(tx, { order, sellerOrder: so, ...reversal, reason: `Return: ${r.reason}` });
   // A return is REFUNDED only once money has actually gone back (demo refunds complete immediately).
   await tx.returnRequest.update({ where: { id: r.id }, data: { status: refund?.status === 'DEMO_SIMULATED' ? 'REFUNDED' : 'RECEIVED' } });
   await audit(tx, { actorId, action: 'return.received', entityType: 'return', entityId: r.id });

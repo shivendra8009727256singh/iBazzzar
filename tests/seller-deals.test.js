@@ -192,9 +192,23 @@ describe('An IBazzzar sale event with a shared discount', () => {
     const statuses = [one.res.status, two.res.status].sort();
     expect(statuses).toEqual([201, 409]);
     expect(await committed(event.id)).toBe(32000);
+    // Each seller sees only their own sales in a shared sale.
+    const mineNow = (await seller.agent.get('/api/seller/deals')).body.events.find((e) => e.id === event.id);
+    const theirs = (await other.agent.get('/api/seller/deals')).body.events.find((e) => e.id === event.id);
+    expect(mineNow.sales.orders).toBeGreaterThan(0);
+    expect(theirs.sales).toMatchObject({ orders: 0, units: 0, salesPaise: 0 });
     // ₹160 left: one unit still fits, two don't — the quote shows the real price for what doesn't fit.
     expect((await quote([{ listingId: C, quantity: 1 }])).lines[0].unitPaise).toBe(60000);
     expect((await quote([{ listingId: C, quantity: 2 }])).lines[0]).toMatchObject({ unitPaise: PRICE, priceSource: 'LIST', promotionId: null });
+    // When what's left can't cover even one unit, no page shows the sale price (only a price the cart can give).
+    await ctx.prisma.promotion.update({ where: { id: event.id }, data: { committedPaise: 48000 - 15999 } });
+    const slug = (await ctx.prisma.sellerListing.findUnique({ where: { id: C }, include: { variant: { include: { product: true } } } })).variant.product.slug;
+    const page = (await ctx.agent().get(`/api/products/${slug}`)).body;
+    expect(page.offer.pricePaise).toBe(PRICE);
+    expect(page.offer.promotion).toBeNull();
+    expect((await ctx.agent().get('/api/deals')).body.live.some((p) => p.listingId === C)).toBe(false);
+    expect((await ctx.agent().get('/api/products?deals=true')).body.products.some((p) => p.catalogProductId === page.offer.catalogProductId)).toBe(false);
+    await ctx.prisma.promotion.update({ where: { id: event.id }, data: { committedPaise: 32000 } });
     // The database itself refuses going over the budget.
     await expect(ctx.prisma.promotion.update({ where: { id: event.id }, data: { committedPaise: 48001 } })).rejects.toThrow();
   });
@@ -267,5 +281,42 @@ describe('The Deals page', () => {
     expect(await ctx.prisma.notification.findFirst({ where: { userId: shopper.user.id, title: 'Coming soon deal has started' } })).toBeTruthy();
     await runDueJobs({ prisma: ctx.prisma, mailer: ctx.mailer, force: ['deal-reminders'] });
     expect(await ctx.prisma.notification.count({ where: { userId: shopper.user.id, title: 'Coming soon deal has started' } })).toBe(1);
+  });
+});
+
+describe('Returns refund exactly, and never more than was paid', () => {
+  it('a line returned in parts refunds its exact total, not a paisa less', async () => {
+    const { res } = await buy(A, 2);
+    expect(res.status).toBe(201);
+    const parcel = await deliver(seller, res.body.order.id);
+    const order = await ctx.prisma.order.findUnique({ where: { id: res.body.order.id }, include: { items: true } });
+    // An odd line total (as a coupon share can make it): ₹1,979.99 for 2 units.
+    await ctx.prisma.orderItem.update({ where: { id: order.items[0].id }, data: { totalPaise: 197999 } });
+    const buyer = await ctx.login((await ctx.prisma.user.findUnique({ where: { id: order.userId } })).email);
+    const refunds = [];
+    for (let k = 0; k < 2; k++) {
+      const r = await buyer.agent.post(`/api/orders/${order.id}/returns`).send({ parcelId: parcel, reason: 'Did not match the description.', items: [{ orderItemId: order.items[0].id, quantity: 1 }] });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      refunds.push(r.body.return.refundPaise);
+    }
+    expect(refunds).toEqual([98999, 99000]);
+    expect(refunds[0] + refunds[1]).toBe(197999);
+  });
+
+  it('after a staff refund, a return refunds only what is still owed for the parcel', async () => {
+    const { res } = await buy(A, 1);
+    const parcel = await deliver(seller, res.body.order.id);
+    const so = await ctx.prisma.sellerOrder.findUnique({ where: { id: parcel } });
+    expect((await admin.agent.post(`/api/admin/orders/${res.body.order.id}/refund`).send({ parcelId: parcel, amountPaise: 50000, reason: 'Goodwill for a late delivery' })).status).toBe(201);
+    const order = await ctx.prisma.order.findUnique({ where: { id: res.body.order.id }, include: { items: true } });
+    const buyer = await ctx.login((await ctx.prisma.user.findUnique({ where: { id: order.userId } })).email);
+    const r = await buyer.agent.post(`/api/orders/${order.id}/returns`).send({ parcelId: parcel, reason: 'Did not match the description.' });
+    await seller.agent.post(`/api/seller/returns/${r.body.return.id}/decision`).send({ decision: 'APPROVED' });
+    expect((await seller.agent.post(`/api/seller/returns/${r.body.return.id}/receive`).send({ restock: true })).status).toBe(200);
+    const total = (await ctx.prisma.refund.aggregate({ where: { orderId: order.id }, _sum: { amountPaise: true } }))._sum.amountPaise;
+    expect(n(total)).toBe(n(so.totalPaise)); // ₹500 goodwill + the rest, never more than the parcel
+    // The seller is left with nothing for goods they took back and refunded in full.
+    const goods = (await ledger(parcel)).filter((e) => e.kind !== 'SHIPPING_FEE').reduce((t, e) => t + e.amount, 0);
+    expect(goods).toBe(0); // the goodwill and the return together take back exactly the sale, not more
   });
 });
