@@ -162,6 +162,7 @@ export default function CartPage() {
                                 {off > 0 && <span className="text-sm font-bold text-success">{off}% off</span>}
                                 {l.priceSource === 'TIER' && <span className="rounded bg-info-bg text-info text-[11px] font-bold px-1.5 py-0.5">Bulk price</span>}
                                 {l.priceSource === 'DEAL' && <span className="rounded bg-danger text-white text-[11px] font-bold px-1.5 py-0.5">Deal price</span>}
+                                {l.couponEligible === false && <span className="text-[11px] text-muted">Coupons don’t apply to this sale item</span>}
                               </div>
                               {l.quantity > 1 && <p className="text-[13px] text-muted mt-0.5">{l.quantity} × {formatMoney(l.unitPaise)} = <strong className="text-ink">{formatMoney(l.lineTotalPaise)}</strong></p>}
                             </div>

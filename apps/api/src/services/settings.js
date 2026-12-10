@@ -21,6 +21,12 @@ export const DEFAULTS = {
     legalName: '', gstin: '', address: { line1: '', line2: '', city: '', state: '', pincode: '' },
     socials: { instagram: '', facebook: '', x: '', youtube: '', linkedin: '' },
   },
+  // Flash-deal rules (Admin → Flash deals → Rules). Discounts are measured against the lowest selling price of the last
+  // priceLookbackDays, so a price raised just before a deal can't make the discount look bigger than it is.
+  deals: {
+    sellerMinDiscountBps: 1000, maxDiscountBps: 9000, sellerMaxDays: 7, maxStartAheadDays: 30, priceLookbackDays: 30,
+    minStock: 1, heroSlots: 5, heroMinRating: 3.5, heroMinStock: 5,
+  },
   // The /deals page banner. Empty title or button text means "work it out from the live deals".
   // Changed in Admin → Homepage & content → Deals page banner.
   dealsHero: {

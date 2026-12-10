@@ -3,6 +3,7 @@ import { DomainError } from '../../../../packages/shared/src/index.js';
 import { audit } from '../lib/audit.js';
 import { slugify } from '../lib/http.js';
 import { randomToken } from '../lib/security.js';
+import { assertNoRiseDuringDeal } from './deals.js';
 
 export function buildSearchText({ name, brand, category, highlights = [], attributes = {}, variantLabels = [] }) {
   return [name, brand, category, ...highlights, ...Object.values(attributes), ...variantLabels].join(' ').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 4000);
@@ -114,6 +115,7 @@ export async function updateListing(tx, { storeId, actorId, listingId, input }) 
   const mrp = input.mrpPaise ?? Number(listing.mrpPaise);
   const moq = input.moq ?? listing.moq;
   if (mrp < price) throw new DomainError('MRP cannot be lower than your selling price', 400, { mrpPaise: 'MRP cannot be lower than your selling price' });
+  await assertNoRiseDuringDeal(tx, listing, { pricePaise: input.pricePaise, mrpPaise: input.mrpPaise });
   const tiers = input.tiers ?? listing.tiers.map((t) => ({ minQty: t.minQty, pricePaise: Number(t.pricePaise) }));
   for (const t of tiers) {
     if (t.minQty < moq) throw new DomainError('Wholesale tiers must start at or above the MOQ', 400);

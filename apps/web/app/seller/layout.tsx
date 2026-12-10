@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, Boxes, ClipboardList, RotateCcw, FileText, FileCheck2, Wallet, Star, Settings, Store } from 'lucide-react';
+import { LayoutDashboard, Boxes, ClipboardList, RotateCcw, FileText, FileCheck2, Wallet, Star, Settings, Store, Zap } from 'lucide-react';
 import { post } from '@/lib/api';
 import { WorkspaceShell } from '@/components/workspace';
 import { useSession } from '@/components/providers';
@@ -11,6 +11,7 @@ import { Empty } from '@/components/ui';
 const NAV = [
   { href: '/seller', label: 'Overview', icon: LayoutDashboard, exact: true },
   { href: '/seller/products', label: 'Products & stock', icon: Boxes },
+  { href: '/seller/deals', label: 'Deals', icon: Zap },
   { href: '/seller/orders', label: 'Orders', icon: ClipboardList },
   { href: '/seller/returns', label: 'Returns', icon: RotateCcw },
   { href: '/seller/rfqs', label: 'Quotation requests', icon: FileText },

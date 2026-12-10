@@ -23,6 +23,7 @@ import { OwnStore } from '@/components/admin/own-store';
 import { AnalyticsPage } from '@/components/admin/insights';
 import { Dashboard } from '@/components/admin/dashboard';
 import { AdminProfile } from '@/components/admin/profile';
+import { Promotions } from '@/components/admin/deals';
 import { Avatar } from '@/components/profile-photo';
 
 type Item = { id: string; label: string; icon: typeof Users; cap: string; group: string };
@@ -63,6 +64,7 @@ const ITEMS: Item[] = [
   { id: 'store/returns', label: 'Store returns', icon: Undo2, cap: 'store.manage', group: 'Our store' },
   { id: 'store/rfqs', label: 'Quotation requests', icon: FileText, cap: 'store.manage', group: 'Our store' },
   { id: 'store/purchase-orders', label: 'Purchase orders', icon: ClipboardCheck, cap: 'store.manage', group: 'Our store' },
+  { id: 'store/deals', label: 'Store deals', icon: Zap, cap: 'store.manage', group: 'Our store' },
   { id: 'store/reviews', label: 'Store reviews', icon: Star, cap: 'store.manage', group: 'Our store' },
   { id: 'store/profit', label: 'Profit', icon: LineChart, cap: 'store.manage', group: 'Our store' },
   { id: 'store/settings', label: 'Store settings', icon: Settings, cap: 'store.manage', group: 'Our store' },
@@ -214,7 +216,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
   const views: Record<string, React.ReactNode> = {
     '': <Dashboard can={can} />, analytics: <AnalyticsPage />, customers: <P.Customers can={can} />, organizations: <P.Organizations can={can} />, sellers: <P.Sellers can={can} />, staff: <P.StaffRoles isAdmin={isAdmin} />,
     moderation: <K.Moderation />, products: <K.Products can={can} />, categories: <K.Categories can={can} />, brands: <K.Brands />, inventory: <K.Inventory />, reviews: <K.Reviews />,
-    orders: <C.Orders can={can} />, b2b: <C.B2B />, shipping: <C.Shipping can={can} />, returns: <C.Returns />, promotions: <C.Promotions />, coupons: <C.Coupons />,
+    orders: <C.Orders can={can} />, b2b: <C.B2B />, shipping: <C.Shipping can={can} />, returns: <C.Returns />, promotions: <Promotions />, coupons: <C.Coupons />,
     profile: <AdminProfile />,
     payments: <C.Payments />, refunds: <C.Refunds can={can} />, finance: <C.Finance can={can} />,
     cms: <X2.Cms />, media: <X2.Media />, notifications: <X2.Broadcast />, emails: <X2.Emails />, support: <X2.SupportQueue />, reports: <X2.Reports caps={caps} />, audit: <X2.Audit />, settings: <X2.SettingsPanel canFinance={can('finance.manage')} />,

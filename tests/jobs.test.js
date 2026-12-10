@@ -69,7 +69,7 @@ describe('scheduled jobs', () => {
     expect(second.skipped.sort()).toEqual(JOBS.map((j) => j.name).sort());
     // Six minutes later the 5-minute job is due again; the 15-minute and nightly ones are not.
     const later = await run({ now: new Date(Date.now() + 6 * 60_000) });
-    expect(Object.keys(later.ran)).toEqual(['expire-unpaid-orders']);
+    expect(Object.keys(later.ran)).toEqual(['expire-unpaid-orders', 'deal-reminders']);
     // --force runs a named job now.
     expect(Object.keys((await run({ force: ['cleanup'] })).ran)).toEqual(['cleanup']);
   });

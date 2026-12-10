@@ -12,7 +12,7 @@ const postal = { line1: '12 Commerce Street', city: 'Pune', state: 'Maharashtra'
 const PUBLIC = ['/', '/products', '/deals', '/brands', '/sellers', '/wholesale', '/sell', '/support', '/cart', '/wishlist', '/products/everyday-canvas-tote'];
 const ACCOUNT = ['/account', '/account/orders', '/account/returns', '/account/reviews', '/account/addresses', '/account/notifications', '/account/support', '/account/profile'];
 const BUSINESS = ['/business', '/business/rfqs', '/business/rfqs/new', '/business/purchase-orders', '/business/orders', '/business/credit', '/business/statement', '/business/spend', '/business/addresses', '/business/team'];
-const SELLER = ['/seller', '/seller/products', '/seller/products/new', '/seller/orders', '/seller/returns', '/seller/reviews', '/seller/rfqs', '/seller/purchase-orders', '/seller/payments', '/seller/settings'];
+const SELLER = ['/seller', '/seller/products', '/seller/products/new', '/seller/deals', '/seller/orders', '/seller/returns', '/seller/reviews', '/seller/rfqs', '/seller/purchase-orders', '/seller/payments', '/seller/settings'];
 const ADMIN_SECTIONS = ['', 'analytics', 'customers', 'organizations', 'sellers', 'staff', 'moderation', 'products', 'categories', 'brands', 'inventory', 'reviews',
   'orders', 'b2b', 'shipping', 'returns', 'promotions', 'coupons', 'payments', 'refunds', 'finance', 'cms', 'media', 'notifications', 'emails', 'support', 'reports', 'audit', 'settings'];
 

@@ -1,7 +1,7 @@
 // Admin: orders, B2B, payments, refunds, settlements, payouts, shipping, returns, promotions and coupons.
 import { z } from 'zod';
 import { DomainError, money, stateCode } from '../../../../../packages/shared/src/index.js';
-import { uuid, couponSchema, promotionSchema, decisionSchema, trackingUpdateSchema, shipmentSchema, postalAddressSchema } from '../../../../../packages/validation/src/index.js';
+import { uuid, couponSchema, decisionSchema, trackingUpdateSchema, shipmentSchema, postalAddressSchema } from '../../../../../packages/validation/src/index.js';
 import { requireStaff } from '../../http/middleware.js';
 import { transaction, toPaise } from '../../lib/db.js';
 import { audit, notify, notifyStoreOwners } from '../../lib/audit.js';
@@ -23,7 +23,6 @@ function couponView(c, now = new Date()) {
     state: !c.active ? 'PAUSED' : c.endsAt <= now ? 'ENDED' : c.startsAt > now ? 'SCHEDULED' : c.usageLimit != null && c.used >= c.usageLimit ? 'USED_UP' : 'ACTIVE',
   };
 }
-const promotionState = (p, now = new Date()) => (!p.active ? 'PAUSED' : p.endsAt <= now ? 'ENDED' : p.startsAt > now ? 'SCHEDULED' : 'LIVE');
 
 export function registerAdminCommerce(app, { prisma, payments, shipping, mailer, logger }) {
   // ───────────── Orders ─────────────
@@ -393,66 +392,8 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
     res.json({ ok: true });
   });
 
-  // ───────────── Promotions (flash deals) ─────────────
+  // Flash deals and sale events: modules/deals.js.
   const promos = requireStaff('promotions.manage');
-  app.get('/api/admin/promotions', promos, async (_req, res) => {
-    const now = new Date();
-    const rows = await prisma.promotion.findMany({ orderBy: { startsAt: 'desc' }, take: 200, include: { items: { include: { listing: { select: { id: true, sku: true, variant: { select: { label: true, product: { select: { name: true } } } } } } } } } });
-    res.json({ promotions: rows.map((p) => ({ ...p, items: p.items.length, listings: p.items.map((i) => ({ id: i.listing.id, sku: i.listing.sku, name: i.listing.variant.product.name, variant: i.listing.variant.label })), state: promotionState(p, now) })) });
-  });
-
-  async function savePromotion(tx, req, input, id) {
-    const listings = await tx.sellerListing.findMany({ where: { id: { in: input.listingIds }, status: 'APPROVED' }, select: { id: true, storeId: true } });
-    if (listings.length !== new Set(input.listingIds).size) throw new DomainError('Every product in a deal must be live', 400);
-    const data = { name: input.name, description: input.description, discountBps: input.discountBps, startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt) };
-    let p;
-    if (id) {
-      await tx.promotionItem.deleteMany({ where: { promotionId: id } });
-      p = await tx.promotion.update({ where: { id }, data: { ...data, items: { create: listings.map((l) => ({ listingId: l.id })) } } });
-    } else {
-      p = await tx.promotion.create({ data: { ...data, createdBy: req.user.id, items: { create: listings.map((l) => ({ listingId: l.id })) } } });
-    }
-    for (const storeId of new Set(listings.map((l) => l.storeId))) await notifyStoreOwners(tx, storeId, { title: id ? 'A deal with your product changed' : 'Your product is in a deal', body: `${input.name}: ${input.discountBps / 100}% off, ${new Date(input.startsAt).toLocaleDateString('en-IN')} – ${new Date(input.endsAt).toLocaleDateString('en-IN')}.`, link: '/seller/products' });
-    await audit(tx, { actorId: req.user.id, action: id ? 'promotion.updated' : 'promotion.created', entityType: 'promotion', entityId: p.id, metadata: { discountBps: input.discountBps, items: listings.length } });
-    return p;
-  }
-  app.post('/api/admin/promotions', promos, async (req, res) => {
-    const input = promotionSchema.parse(req.body);
-    const promotion = await transaction(prisma, (tx) => savePromotion(tx, req, input));
-    res.status(201).json({ promotion });
-  });
-  app.patch('/api/admin/promotions/:id', promos, async (req, res) => {
-    const id = uuid.parse(req.params.id);
-    const existing = await prisma.promotion.findUnique({ where: { id }, include: { items: true } });
-    if (!existing) throw new DomainError('Deal not found', 404);
-    const { active, ...rest } = z.object({ active: z.boolean().optional() }).passthrough().parse(req.body);
-    if (Object.keys(rest).length) {
-      if (promotionState(existing) === 'ENDED') throw new DomainError('This deal has ended. Create a new one instead.', 409);
-      const merged = promotionSchema.parse({
-        name: existing.name, description: existing.description, discountBps: existing.discountBps, startsAt: existing.startsAt.toISOString(), endsAt: existing.endsAt.toISOString(),
-        listingIds: existing.items.map((i) => i.listingId), ...rest,
-      });
-      await transaction(prisma, (tx) => savePromotion(tx, req, merged, id));
-    }
-    if (active !== undefined) {
-      await prisma.promotion.update({ where: { id }, data: { active } });
-      await audit(prisma, { actorId: req.user.id, action: `promotion.${active ? 'resumed' : 'paused'}`, entityType: 'promotion', entityId: id });
-    }
-    res.json({ ok: true });
-  });
-  app.delete('/api/admin/promotions/:id', promos, async (req, res) => {
-    const id = uuid.parse(req.params.id);
-    const p = await prisma.promotion.findUnique({ where: { id } });
-    if (!p) throw new DomainError('Deal not found', 404);
-    if (promotionState(p) === 'LIVE') throw new DomainError('Pause this deal before deleting it', 409);
-    // Orders store the price paid, so removing a deal never changes past orders.
-    await transaction(prisma, async (tx) => {
-      await tx.promotionItem.deleteMany({ where: { promotionId: id } });
-      await tx.promotion.delete({ where: { id } });
-      await audit(tx, { actorId: req.user.id, action: 'promotion.deleted', entityType: 'promotion', entityId: id, metadata: { name: p.name } });
-    });
-    res.json({ ok: true });
-  });
 
   // ───────────── Coupons ─────────────
   const couponSorts = { newest: (d) => ({ createdAt: d }), used: (d) => ({ used: d }), ends: (d) => ({ endsAt: d }), code: (d) => ({ code: d }) };

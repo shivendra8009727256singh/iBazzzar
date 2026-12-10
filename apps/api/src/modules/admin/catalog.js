@@ -14,6 +14,7 @@ import { buildSearchText } from '../../services/products.js';
 import * as inventory from '../../services/inventory.js';
 import { notesFor } from './people.js';
 import { processImage, MAX_IMAGE_BYTES } from '../../services/media.js';
+import { assertNoRiseDuringDeal } from '../../services/deals.js';
 
 /** Longest brand description (a short introduction, not a page). */
 export const BRAND_DESCRIPTION_MAX = 500;
@@ -258,6 +259,7 @@ export function registerAdminCatalog(app, { prisma, storage }) {
       const price = input.pricePaise ?? m(l.pricePaise);
       const mrp = input.mrpPaise ?? m(l.mrpPaise);
       if (mrp < price) throw new DomainError('MRP can’t be lower than the price', 400, { mrpPaise: 'MRP can’t be lower than the price' });
+      await assertNoRiseDuringDeal(tx, l, input);
       const { reason: why, ...data } = input;
       await tx.sellerListing.update({ where: { id }, data });
       if (data.pricePaise !== undefined) await tx.priceTier.deleteMany({ where: { listingId: id, pricePaise: { gt: price } } });

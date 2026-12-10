@@ -28,7 +28,7 @@ export const STATUS_TONE: Record<string, 'success' | 'warning' | 'danger' | 'inf
   COD_PENDING: 'gold', ON_TERMS: 'gold', BANK_TRANSFER_PENDING: 'warning', PENDING_PROVIDER: 'warning', DEMO_SIMULATED: 'success', SCHEDULED: 'info',
   AWAITING_CUSTOMER: 'info', RECEIVED: 'info', CHANGES_REQUESTED: 'warning', PAUSED: 'neutral', ENDED: 'neutral', USED_UP: 'neutral',
   REJECTED: 'danger', CANCELLED: 'danger', SUSPENDED: 'danger', FAILED: 'danger', FAILED_DELIVERY: 'danger', EXPIRED: 'neutral', WITHDRAWN: 'neutral', CLOSED: 'neutral',
-  PARTIALLY_REFUNDED: 'gold', RETURNED: 'neutral',
+  PARTIALLY_REFUNDED: 'gold', RETURNED: 'neutral', STOPPED: 'danger', BUDGET_USED: 'neutral',
 };
 
 export const ORDER_STATUS_TEXT: Record<string, string> = {

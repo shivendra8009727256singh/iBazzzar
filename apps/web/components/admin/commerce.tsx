@@ -320,49 +320,8 @@ export function Returns() {
   );
 }
 
-// ───────────── Promotions ─────────────
-type Promo = { id: string; name: string; description: string; discountBps: number; startsAt: string; endsAt: string; state: string; active: boolean; items: number; listings: { id: string; sku: string; name: string; variant: string }[] };
-type PromoForm = { id?: string; name: string; description: string; discount: string; start: string; end: string; ids: string[] };
+// Flash deals: ./deals.tsx
 const localInput = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
-
-export function Promotions() {
-  const query = useQuery({ queryKey: ['admin', 'promotions'], queryFn: () => api<{ promotions: Promo[] }>('/admin/promotions') });
-  const [form, setForm] = useState<PromoForm | null>(null);
-  const [find, setFind] = useState('');
-  const products = useQuery({ queryKey: ['admin', 'promo-products', find], queryFn: () => api<{ products: { listingId: string; name: string; sellerName: string; pricePaise: number }[] }>(`/products?limit=60&inStock=true${find ? `&q=${encodeURIComponent(find)}` : ''}`), enabled: !!form });
-  const save = async () => {
-    if (!form) return;
-    const body = { name: form.name, description: form.description, discountBps: Math.round(Number(form.discount) * 100), startsAt: new Date(form.start).toISOString(), endsAt: new Date(form.end).toISOString(), listingIds: form.ids };
-    if (await attempt(() => (form.id ? patch(`/admin/promotions/${form.id}`, body) : post('/admin/promotions', body)), form.id ? 'Deal updated' : 'Deal scheduled')) { setForm(null); query.refetch(); }
-  };
-  return (
-    <Section title="Flash deals" description="Real start and end times; the storefront countdown follows them exactly. Sellers are notified when their product is included or the deal changes." actions={<Button onClick={() => setForm({ name: '', description: '', discount: '10', start: '', end: '', ids: [] })}><Plus size={15} />New deal</Button>}>
-      <Loadable query={query}>{(d) => (
-        <Table head={['Deal', 'Discount', 'Runs', 'Products', 'State', '']} empty={!d.promotions.length}>
-          {d.promotions.map((p) => <tr key={p.id}><td className="font-semibold">{p.name}<span className="block text-xs text-muted font-normal">{p.description}</span></td><td>{pct(p.discountBps)}</td><td className="text-sm">{formatDateTime(p.startsAt)} – {formatDateTime(p.endsAt)}</td><td>{p.items}</td><td><StatusBadge status={p.state} /></td>
-            <td><span className="flex flex-wrap gap-1">
-              {p.state !== 'ENDED' && <Button size="sm" variant="ghost" onClick={() => setForm({ id: p.id, name: p.name, description: p.description, discount: String(p.discountBps / 100), start: localInput(p.startsAt), end: localInput(p.endsAt), ids: p.listings.map((l) => l.id) })}>Edit</Button>}
-              {p.state !== 'ENDED' && <Button size="sm" variant="outline" onClick={async () => { if (await attempt(() => patch(`/admin/promotions/${p.id}`, { active: !p.active }), p.active ? 'Paused' : 'Resumed')) query.refetch(); }}>{p.active ? 'Pause' : 'Resume'}</Button>}
-              {p.state !== 'LIVE' && <ConfirmButton variant="ghost" danger title={`Delete “${p.name}”?`} body="Past orders keep the price they paid." confirmLabel="Delete" onConfirm={async () => { if (await attempt(() => del(`/admin/promotions/${p.id}`), 'Deleted')) query.refetch(); }}><Trash2 size={14} /></ConfirmButton>}
-            </span></td></tr>)}
-        </Table>
-      )}</Loadable>
-      <Modal open={!!form} onOpenChange={(o) => !o && setForm(null)} title={form?.id ? 'Edit flash deal' : 'Schedule a flash deal'} wide>
-        {form && <div className="grid gap-4">
-          <div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field><Field label="Discount %"><Input inputMode="decimal" value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} /></Field></div>
-          <Field label="Description"><Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-          <div className="grid gap-3 sm:grid-cols-2"><Field label="Starts"><Input type="datetime-local" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></Field><Field label="Ends"><Input type="datetime-local" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} /></Field></div>
-          <fieldset>
-            <legend className="label mb-2">Products ({form.ids.length} selected)</legend>
-            <Input className="mb-2 min-h-[38px]" aria-label="Find products" placeholder="Find products…" value={find} onChange={(e) => setFind(e.target.value)} />
-            <div className="max-h-60 overflow-y-auto grid gap-1">{products.data?.products.map((p) => <label key={p.listingId} className="flex items-center gap-2 text-sm"><input type="checkbox" className="checkbox mt-0" checked={form.ids.includes(p.listingId)} onChange={(e) => setForm({ ...form, ids: e.target.checked ? [...form.ids, p.listingId] : form.ids.filter((x) => x !== p.listingId) })} />{p.name} · {p.sellerName} · {formatMoney(p.pricePaise)}</label>)}</div>
-          </fieldset>
-          <Button onClick={save}>{form.id ? 'Save deal' : 'Schedule deal'}</Button>
-        </div>}
-      </Modal>
-    </Section>
-  );
-}
 
 // ───────────── Coupons ─────────────
 type Coupon = { id: string; code: string; description: string; kind: string; value: number; maxDiscountPaise: number | null; minOrderPaise: number; mode: string; startsAt: string; endsAt: string; usageLimit: number | null; perUserLimit: number; used: number; active: boolean; public: boolean; state: string; orders: number; discountGivenPaise: number; revenuePaise: number; createdAt: string };

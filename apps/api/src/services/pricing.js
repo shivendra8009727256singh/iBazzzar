@@ -1,11 +1,27 @@
 // Authoritative pricing. The browser shows this quote; checkout recomputes it inside the transaction and never trusts
 // client-side prices. Prices are GST-inclusive (Indian retail norm); tax is split out per line for invoices.
 import {
-  DomainError, allocate, gstSplit, unitPrice, assertQuantity, couponDiscount, shippingFee, deliveryEstimate,
+  DomainError, allocate, gstSplit, unitPrice, dealSplit, assertQuantity, couponDiscount, shippingFee, deliveryEstimate,
   stateCode, SERVICE_GST_BPS, money,
 } from '../../../../packages/shared/src/index.js';
 import { loadListings } from './catalog.js';
 import { getSetting } from './settings.js';
+
+const NO_DEAL = { promotionId: null, dealDiscountPaise: 0, dealSupportPaise: 0, couponEligible: true };
+
+/**
+ * One line's unit price, and when a flash deal sets it, the deal's whole discount and IBazzzar's funded part
+ * (whole paise per unit, times the quantity). Business buyers get the lower of wholesale tier and deal.
+ */
+function priceLine(l, quantity, mode, deal) {
+  const { unitPaise, source } = unitPrice(l, quantity, mode, deal?.discountBps ?? 0);
+  if (source !== 'DEAL') return { unitPaise, source, deal: NO_DEAL };
+  const split = dealSplit(l.pricePaise, deal.discountBps, deal.kind === 'EVENT' ? deal.platformShareBps : 0);
+  return {
+    unitPaise, source,
+    deal: { promotionId: deal.id, dealDiscountPaise: split.discountPaise * quantity, dealSupportPaise: split.platformPaise * quantity, couponEligible: deal.allowCoupons },
+  };
+}
 
 /**
  * Prices a set of lines.
@@ -43,13 +59,25 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
       problems.push({ ...item, kind: l.stock ? 'LOW_STOCK' : 'OUT_OF_STOCK', message: l.stock ? `Only ${l.stock} left in stock` : 'Out of stock', suggestedQuantity: l.stock > 0 && (mode !== 'BUSINESS' || l.stock >= (l.moq || 1)) ? l.stock : null });
       continue;
     }
-    const { unitPaise, source } = unitPrice(l, quantity, mode, l.promotion?.discountBps ?? 0);
+    const { unitPaise, source, deal } = priceLine(l, quantity, mode, l.deal);
     lines.push({
-      listingId, quantity, unitPaise, priceSource: source, lineTotalPaise: unitPaise * quantity,
+      listingId, quantity, unitPaise, priceSource: source, lineTotalPaise: unitPaise * quantity, ...deal,
       mrpPaise: l.mrpPaise, name: l.name, variantLabel: l.variantLabel, sku: l.sku, image: l.image, hsnCode: l.hsnCode,
       catalogProductId: l.catalogProductId, storeId: l.storeId, sellerName: l.sellerName, taxRateBps: l.taxRateBps,
       weightGrams: l.weightGrams, codAllowed: l.codAllowed, returnable: l.returnable, productSlug: l.productSlug,
     });
+  }
+  // An IBazzzar event pays its share only within its budget: lines that would go past what is left are priced
+  // without the event (first come, first served), so the shopper sees the real price before paying.
+  const left = new Map();
+  for (const line of lines) {
+    if (!line.dealSupportPaise) continue;
+    const d = listings.get(line.listingId).deal;
+    if (!left.has(d.id)) left.set(d.id, d.budgetPaise == null ? Infinity : d.budgetPaise - d.committedPaise);
+    if (line.dealSupportPaise <= left.get(d.id)) { left.set(d.id, left.get(d.id) - line.dealSupportPaise); continue; }
+    const l = listings.get(line.listingId);
+    const { unitPaise, source } = priceLine(l, line.quantity, mode, null);
+    Object.assign(line, { unitPaise, priceSource: source, lineTotalPaise: unitPaise * line.quantity, ...NO_DEAL });
   }
   if (input.strict && problems.length) throw new DomainError(problems[0].message, 409, { items: problems });
   if (!lines.length) {
@@ -69,7 +97,10 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
       coupon = await db.coupon.findUnique({ where: { code: input.couponCode } });
       if (!coupon) throw new DomainError('We couldn’t find that coupon code', 404);
       const normalised = { ...coupon, minOrderPaise: Number(coupon.minOrderPaise), maxDiscountPaise: coupon.maxDiscountPaise == null ? null : Number(coupon.maxDiscountPaise) };
-      discountPaise = couponDiscount(normalised, subtotalPaise, mode, at.getTime());
+      // Some sales don't combine with coupons; the coupon then applies to the rest of the cart only.
+      const eligible = lines.filter((l) => l.couponEligible).reduce((s, l) => s + l.lineTotalPaise, 0);
+      if (!eligible) throw new DomainError('This coupon can’t be used on sale items. It works on other products.', 409);
+      discountPaise = couponDiscount(normalised, eligible, mode, at.getTime());
       if (input.userId) {
         const used = await couponUsesBy(db, coupon.id, input.userId);
         if (used >= coupon.perUserLimit) throw new DomainError('You have already used this coupon', 409);
@@ -79,7 +110,7 @@ export async function quote(db, input, { at = new Date(), listings: preloaded } 
       throw e;
     }
   }
-  const shares = allocate(discountPaise, lines.map((l) => l.lineTotalPaise));
+  const shares = allocate(discountPaise, lines.map((l) => (l.couponEligible ? l.lineTotalPaise : 0)));
   lines.forEach((l, i) => { l.discountPaise = shares[i]; l.totalPaise = l.lineTotalPaise - shares[i]; });
 
   // 3. Per seller: shipping, delivery estimate and GST.

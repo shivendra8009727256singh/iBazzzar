@@ -17,6 +17,7 @@ import { registerSeller } from './modules/seller.js';
 import { registerCommunity } from './modules/community.js';
 import { registerAccount } from './modules/account.js';
 import { registerProfile } from './modules/profile.js';
+import { registerDeals } from './modules/deals.js';
 import { configureEmail } from './lib/email.js';
 import { registerAdminPeople } from './modules/admin/people.js';
 import { registerAdminCommerce } from './modules/admin/commerce.js';
@@ -112,6 +113,7 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
   registerCommunity(app, ctx);
   registerAccount(app, ctx);
   registerProfile(app, ctx);
+  registerDeals(app, ctx);
   registerAdminInsights(app, ctx);
   registerAdminPeople(app, ctx);
   registerAdminCatalog(app, ctx);

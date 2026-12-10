@@ -132,7 +132,7 @@ test('the Admin runs IBazzzar’s own store from the console', async ({ browser 
     await expect(seller.getByRole('button', { name: 'Submit for review' })).toBeVisible();
     await expect(seller.getByLabel('Purchase cost (₹ per unit)')).toHaveCount(0);
     await seller.goto('/seller');
-    await expect(seller.getByText('Seller hub')).toBeVisible();
+    await expect(seller.getByRole('complementary', { name: 'Seller hub menu' })).toBeVisible();
     await expect(seller.getByText('Payable balance')).toBeVisible();
   } finally {
     await db.end();

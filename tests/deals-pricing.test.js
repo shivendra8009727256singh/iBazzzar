@@ -23,10 +23,13 @@ async function prepare(slug) {
   await ctx.prisma.inventoryBalance.updateMany({ where: { listingId: l.id }, data: { onHand: 500, reserved: 0 } });
   return l;
 }
+// Pricing tests put deals straight into the database (an event the seller funds in full, coupons allowed), so they can
+// also cover cases the API refuses today, such as two deals on one product. Creating deals through the API, the rules and
+// the money split are covered in tests/seller-deals.test.js.
 async function createDeal(listingIds, discountBps, { startsAt = iso(-60_000), endsAt = iso(86_400_000), name = 'Test deal' } = {}) {
-  const res = await admin.agent.post('/api/admin/promotions').send({ name, description: 'Deal used by pricing tests', discountBps, startsAt, endsAt, listingIds });
-  expect(res.status, JSON.stringify(res.body)).toBe(201);
-  return res.body.promotion;
+  return ctx.prisma.promotion.create({
+    data: { kind: 'EVENT', name, description: 'Deal used by pricing tests', discountBps, startsAt: new Date(startsAt), endsAt: new Date(endsAt), items: { create: listingIds.map((listingId) => ({ listingId })) } },
+  });
 }
 const quoteOf = async (items, extra = {}) => {
   const res = await ctx.agent().post('/api/cart/quote').send({ items, ...extra });
@@ -147,7 +150,11 @@ describe('Deal timing and overlaps', () => {
     expect(q.lines[0]).toMatchObject({ unitPaise: PRICE, priceSource: 'LIST' });
     const upcoming = (await ctx.agent().get('/api/deals')).body.deals.find((d) => d.name === 'Scheduled test deal');
     expect(upcoming?.live).toBe(false);
-    for (const p of upcoming?.products ?? []) expect(p.pricePaise).toBe(PRICE); // shown at today's price, not the future one
+    expect(upcoming?.products.length).toBeGreaterThan(0);
+    for (const p of upcoming.products) {
+      expect(p.pricePaise).toBe(PRICE); // today's price is what it costs until the deal starts
+      expect(p.upcomingDealPricePaise).toBe(dealPrice(PRICE, 3000)); // shown alongside
+    }
   });
 
   it('an ended deal never applies', async () => {
@@ -165,12 +172,12 @@ describe('Deal timing and overlaps', () => {
   });
 
   it('refuses deals outside 1–90%, with the end before the start, or on products that are not live', async () => {
-    const base = { name: 'Bad deal', description: 'Should be refused', startsAt: iso(-60_000), endsAt: iso(86_400_000), listingIds: [L.id] };
+    const base = { name: 'Bad deal', description: 'Should be refused', startsAt: iso(60_000), endsAt: iso(86_400_000), platformShareBps: 0, listingIds: [L.id] };
     expect((await admin.agent.post('/api/admin/promotions').send({ ...base, discountBps: 50 })).status).toBe(400);
     expect((await admin.agent.post('/api/admin/promotions').send({ ...base, discountBps: 9500 })).status).toBe(400);
     expect((await admin.agent.post('/api/admin/promotions').send({ ...base, discountBps: 1000, endsAt: iso(-120_000) })).status).toBe(400);
     const hidden = await ctx.prisma.sellerListing.findFirst({ where: { status: { not: 'APPROVED' } } });
-    if (hidden) expect((await admin.agent.post('/api/admin/promotions').send({ ...base, discountBps: 1000, listingIds: [hidden.id] })).status).toBe(400);
+    if (hidden) expect((await admin.agent.post('/api/admin/promotions').send({ ...base, discountBps: 1000, listingIds: [hidden.id] })).status).toBe(409);
   });
 });
 

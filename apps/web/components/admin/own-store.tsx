@@ -24,6 +24,7 @@ import SellerRfqsPage from '@/app/seller/rfqs/page';
 import SellerPosPage from '@/app/seller/purchase-orders/page';
 import SellerPurchaseOrderDocumentPage from '@/app/seller/purchase-orders/[id]/page';
 import SellerReviewsPage from '@/app/seller/reviews/page';
+import SellerDealsPage from '@/app/seller/deals/page';
 
 type Details = TaxIdentity & {
   name: string; description: string; legalName: string; contactPhone: string; pickupAddress: Postal; warehouseName: string;
@@ -199,6 +200,7 @@ export function OwnStore({ path }: { path: string }) {
   else if (sub === 'purchase-orders') screen = <SellerPosPage />;
   else if (po) screen = <SellerPurchaseOrderDocumentPage params={Promise.resolve({ id: po[1] })} />;
   else if (sub === 'reviews') screen = <SellerReviewsPage />;
+  else if (sub === 'deals') screen = <SellerDealsPage />;
   else if (sub === 'settings') screen = <SettingsPage store={data.store} />;
   else if (sub === 'profit') screen = <ProfitPage />;
   else screen = <Alert tone="info">This page doesn’t exist. <Link href="/admin/store" className="underline">Back to the store</Link></Alert>;

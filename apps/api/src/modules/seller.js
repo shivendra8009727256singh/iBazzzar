@@ -22,6 +22,7 @@ import { getSetting } from '../services/settings.js';
 import { poView } from './business.js';
 import { purchaseOrderDocument } from './business-finance.js';
 import { invoiceData, orderDetailInclude } from './orders.js';
+import { mountStoreDealRoutes } from './deals.js';
 
 const m = toPaise;
 
@@ -66,6 +67,8 @@ export function registerOwnStoreRoutes(app, ctx, ownStore) {
 function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, anyStatus, isOwnStore }) {
   // Seller-only routes answer "not found" on the own store.
   const sellerOnly = (_req, _res, next) => next(isOwnStore ? new DomainError('Not available for IBazzzar’s own store', 404) : undefined);
+
+  mountStoreDealRoutes(app, { prisma }, { base, seller, owner });
 
   // ───────────── Dashboard ─────────────
   app.get(`${base}/overview`, anyStatus, async (req, res) => {

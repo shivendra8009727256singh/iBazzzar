@@ -625,6 +625,7 @@ model SellerStore {
 
   @@index([status])
   @@map("seller_stores")
+  promotions      Promotion[]
 }
 
 model SellerMember {
@@ -859,31 +860,100 @@ model PriceTier {
 }
 
 /// A scheduled flash deal. Prices are only discounted between startsAt and endsAt; the countdown is real.
+/// SELLER: a deal a seller runs on their own products; the seller funds all of the discount.
+/// EVENT: a sale IBazzzar organises (e.g. a festive sale). Sellers ask to join with their products; the discount is
+/// shared: IBazzzar funds platformShareBps of it (up to budgetPaise in total), the seller the rest.
+enum PromotionKind {
+  SELLER
+  EVENT
+}
+
+enum PromotionItemStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
 model Promotion {
   id          String          @id @default(uuid()) @db.Uuid
+  kind        PromotionKind   @default(EVENT)
+  /// The seller running a SELLER deal (null for events).
+  storeId     String?         @db.Uuid
   name        String
   description String
   discountBps Int
   startsAt    DateTime        @db.Timestamptz(3)
   endsAt      DateTime        @db.Timestamptz(3)
   active      Boolean         @default(true)
+  /// IBazzzar's share of the discount, in basis points of the discount (0 for seller deals; 4000 = IBazzzar pays 40%).
+  platformShareBps Int        @default(0)
+  /// Most IBazzzar will spend on its share for this event (required when platformShareBps > 0).
+  budgetPaise Decimal?        @db.Decimal(14, 0)
+  /// IBazzzar's share on orders that are still going ahead. Raised atomically at checkout within the budget and lowered
+  /// when units are cancelled or returned; the nightly check compares it with the orders themselves.
+  committedPaise Decimal      @default(0) @db.Decimal(14, 0)
+  /// Whether coupons can be used on products in this deal.
+  allowCoupons Boolean        @default(true)
+  /// Pinned by staff to the front of the Deals page banner.
+  pinned      Boolean         @default(false)
+  /// Event banner picture (Deals page hero while the event is live).
+  bannerUrl   String?
+  stoppedAt   DateTime?       @db.Timestamptz(3)
+  stoppedBy   String?         @db.Uuid
+  stopReason  String?
   createdBy   String?         @db.Uuid
   createdAt   DateTime        @default(now()) @db.Timestamptz(3)
   items       PromotionItem[]
+  reminders   DealReminder[]
+  store       SellerStore?    @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   @@index([startsAt, endsAt])
+  @@index([storeId, endsAt])
   @@map("promotions")
 }
 
 model PromotionItem {
   promotionId String        @db.Uuid
   listingId   String        @db.Uuid
+  /// Seller deals are APPROVED at once. Requests to join an event wait for IBazzzar (PENDING).
+  status      PromotionItemStatus @default(APPROVED)
+  requestedBy String?       @db.Uuid
+  decidedBy   String?       @db.Uuid
+  decidedAt   DateTime?     @db.Timestamptz(3)
+  note        String?
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
   promotion   Promotion     @relation(fields: [promotionId], references: [id], onDelete: Cascade)
   listing     SellerListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
   @@id([promotionId, listingId])
   @@index([listingId])
   @@map("promotion_items")
+}
+
+/// "Notify me" on an upcoming deal: an in-app notification when it starts.
+model DealReminder {
+  userId      String    @db.Uuid
+  promotionId String    @db.Uuid
+  notifiedAt  DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, promotionId])
+  @@index([promotionId, notifiedAt])
+  @@map("deal_reminders")
+}
+
+/// Every selling price a listing has had (written by a database trigger on any change), so a deal's discount is measured
+/// against the lowest price of the last 30 days rather than a price raised just before the deal.
+model ListingPriceHistory {
+  id         BigInt   @id @default(autoincrement())
+  listingId  String   @db.Uuid
+  pricePaise Decimal  @db.Decimal(14, 0)
+  changedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([listingId, changedAt])
+  @@map("listing_price_history")
 }
 
 model Coupon {
@@ -1172,6 +1242,11 @@ model OrderItem {
   sgstPaise     Decimal       @default(0) @db.Decimal(14, 0)
   igstPaise     Decimal       @default(0) @db.Decimal(14, 0)
   totalPaise    Decimal       @db.Decimal(14, 0) // lineTotal - discount (what the customer pays for this line, before shipping)
+  /// The flash deal that set this line's price, its whole discount (list price − deal price, × quantity) and the part of
+  /// it IBazzzar funds (paid to the seller on top of lineTotal). Always a whole number of paise per unit.
+  promotionId   String?       @db.Uuid
+  dealDiscountPaise Decimal   @default(0) @db.Decimal(14, 0)
+  dealSupportPaise  Decimal   @default(0) @db.Decimal(14, 0)
   order         Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
   sellerOrder   SellerOrder   @relation(fields: [sellerOrderId], references: [id], onDelete: Cascade)
   listing       SellerListing @relation(fields: [listingId], references: [id])
@@ -1182,6 +1257,7 @@ model OrderItem {
   @@index([orderId])
   @@index([sellerOrderId])
   @@index([listingId])
+  @@index([promotionId])
   @@map("order_items")
 }
 

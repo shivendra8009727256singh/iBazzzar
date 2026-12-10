@@ -7,6 +7,10 @@
 import { expireUnpaid } from './orders.js';
 import { runB2bReminders } from './b2b-finance.js';
 import { dispatchEmails } from '../lib/email.js';
+import { notify } from '../lib/audit.js';
+import { staffWith } from './permissions.js';
+import { supportFromOrders } from './deals.js';
+import { toPaise } from '../lib/db.js';
 
 const MINUTE = 60_000;
 const IST_MS = 5.5 * 3_600_000;
@@ -32,6 +36,39 @@ async function cleanup(prisma, now) {
   return { sessions: sessions.count, resets: resets.count, verifications: verifications.count, idempotencyKeys: keys.count };
 }
 
+/** "Notify me": tells shoppers when a deal they asked about has started. */
+export async function sendDealReminders(prisma, now = new Date()) {
+  const due = await prisma.dealReminder.findMany({
+    where: { notifiedAt: null, promotion: { active: true, stoppedAt: null, startsAt: { lte: now }, endsAt: { gt: now } } },
+    include: { promotion: { select: { id: true, name: true, discountBps: true } } }, take: 1000,
+  });
+  for (const r of due) {
+    // Claimed first, so two runs never notify the same person twice.
+    const claimed = await prisma.dealReminder.updateMany({ where: { userId: r.userId, promotionId: r.promotionId, notifiedAt: null }, data: { notifiedAt: now } });
+    if (claimed.count) await notify(prisma, r.userId, { title: `${r.promotion.name} has started`, body: `${r.promotion.discountBps / 100}% off, for a limited time.`, link: `/deals#deal-${r.promotion.id}` });
+  }
+  return { sent: due.length };
+}
+
+/**
+ * Nightly money check for IBazzzar sale events: the running total of IBazzzar's share (kept at checkout, cancellation
+ * and return) must equal the share worked out again from the orders. Any difference is reported to finance staff.
+ */
+export async function checkDealFunding(prisma, now = new Date()) {
+  const events = await prisma.promotion.findMany({ where: { kind: 'EVENT', platformShareBps: { gt: 0 }, endsAt: { gt: new Date(now.getTime() - 120 * 86_400_000) } }, select: { id: true, name: true, committedPaise: true } });
+  const mismatches = [];
+  for (const e of events) {
+    const { spentPaise } = await supportFromOrders(prisma, e.id);
+    if (spentPaise !== toPaise(e.committedPaise)) mismatches.push({ id: e.id, name: e.name, committedPaise: toPaise(e.committedPaise), fromOrdersPaise: spentPaise });
+  }
+  if (mismatches.length) {
+    for (const userId of await staffWith(prisma, 'finance.view')) {
+      await notify(prisma, userId, { title: 'Sale funding needs a look', body: `${mismatches.length} sale event${mismatches.length === 1 ? '' : 's'} don’t match the orders: ${mismatches.map((x) => x.name).join(', ')}.`, link: '/admin/promotions' });
+    }
+  }
+  return { checked: events.length, mismatches };
+}
+
 /**
  * The jobs. `due(now)` returns the time a previous run must have started before for this one to be due:
  * "every 5 minutes" → five minutes ago (less a few seconds, so a once-a-minute timer doesn't slip a whole minute);
@@ -40,6 +77,8 @@ async function cleanup(prisma, now) {
 export const JOBS = [
   { name: 'expire-unpaid-orders', label: 'Cancel unpaid orders and release their stock', due: (now) => new Date(now.getTime() - 5 * MINUTE + 5_000), run: ({ prisma, now }) => expireUnpaid(prisma, now).then((expired) => ({ expired })) },
   { name: 'b2b-reminders', label: 'Business credit-due and quotation-expiry reminders', due: (now) => new Date(now.getTime() - 15 * MINUTE + 5_000), run: ({ prisma, now }) => runB2bReminders(prisma, now) },
+  { name: 'deal-reminders', label: 'Tell shoppers when a deal they asked about starts', due: (now) => new Date(now.getTime() - 5 * MINUTE + 5_000), run: ({ prisma, now }) => sendDealReminders(prisma, now) },
+  { name: 'deal-funding-check', label: 'Check IBazzzar’s sale funding against the orders', due: (now) => dailySlot(now, 4, 0), run: ({ prisma, now }) => checkDealFunding(prisma, now) },
   { name: 'cleanup', label: 'Nightly clean-up of expired sessions and links', due: (now) => dailySlot(now), run: ({ prisma, now }) => cleanup(prisma, now) },
 ];
 

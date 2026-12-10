@@ -84,6 +84,17 @@ export function unitPrice(listing, quantity, mode, promotionBps = 0) {
   return { unitPaise: unit, source: unit === listing.pricePaise ? 'LIST' : unit === dealPrice && promotionBps ? 'DEAL' : 'TIER' };
 }
 
+/**
+ * One unit's flash-deal price and who funds the discount. Everything is whole paise:
+ * discount = floor(price × discountBps / 10 000); IBazzzar's share = floor(discount × platformShareBps / 10 000);
+ * the seller funds the rest, so sellerShare + platformShare is always exactly the discount.
+ */
+export function dealSplit(listPricePaise, discountBps, platformShareBps = 0) {
+  const discount = Math.floor((listPricePaise * discountBps) / 10000);
+  const platform = Math.floor((discount * Math.min(10000, Math.max(0, platformShareBps))) / 10000);
+  return { dealPricePaise: listPricePaise - discount, discountPaise: discount, platformPaise: platform, sellerPaise: discount - platform };
+}
+
 export function assertQuantity(listing, quantity, mode) {
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) {
     throw new DomainError('Quantity must be a whole number between 1 and 10,000');

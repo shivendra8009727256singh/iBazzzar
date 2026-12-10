@@ -5,7 +5,7 @@ import { pageParams } from '../lib/http.js';
 import { transaction } from '../lib/db.js';
 import { requireAuth } from '../http/middleware.js';
 import {
-  searchCatalog, productCards, loadListingsWhere, sellableListingWhere, publicListing, buyBox, ratings, facets, loadListings,
+  searchCatalog, productCards, loadListingsWhere, sellableListingWhere, publicListing, buyBox, ratings, facets,
 } from '../services/catalog.js';
 import { createReview } from '../services/orders.js';
 import { getSetting } from '../services/settings.js';
@@ -150,30 +150,6 @@ export function registerCatalog(app, { prisma }) {
       JOIN order_items oi ON oi.id = r."orderItemId" JOIN seller_orders so ON so.id = oi."sellerOrderId"
       WHERE so."storeId" = ${store.id}::uuid AND r.status = 'PUBLISHED'`;
     res.json({ seller: { ...publicStore(store), rating: ratingRows[0].count ? { average: Math.round(ratingRows[0].average * 10) / 10, count: ratingRows[0].count } : null }, products: await productCards(prisma, ids), total, page: paging.page, pages: Math.max(1, Math.ceil(total / paging.take)) });
-  });
-
-  /** Live and upcoming flash deals. Countdowns end at the promotion's real end time. */
-  app.get('/api/deals', async (_req, res) => {
-    const now = new Date();
-    const promotions = await prisma.promotion.findMany({
-      where: { active: true, endsAt: { gt: now }, startsAt: { lte: new Date(now.getTime() + 7 * 86_400_000) } },
-      orderBy: { endsAt: 'asc' }, take: 10,
-      include: { items: { select: { listingId: true } } }, relationLoadStrategy: 'join',
-    });
-    const listingIds = promotions.flatMap((p) => p.items.map((i) => i.listingId));
-    const [listings, hero] = await Promise.all([loadListings(prisma, listingIds, now), getSetting(prisma, 'dealsHero')]);
-    res.json({
-      now,
-      hero,
-      deals: promotions.map((p) => ({
-        id: p.id, name: p.name, description: p.description, discountBps: p.discountBps, startsAt: p.startsAt, endsAt: p.endsAt,
-        live: p.startsAt <= now,
-        // One card per product: a product on deal with several variants or sellers shows its best price once.
-        products: [...p.items.map((i) => listings.get(i.listingId)).filter((l) => l?.sellable)
-          .reduce((best, l) => { const cur = best.get(l.catalogProductId); if (!cur || l.effectivePaise < cur.effectivePaise) best.set(l.catalogProductId, l); return best; }, new Map())
-          .values()].map(publicListing).slice(0, 12),
-      })).filter((d) => d.products.length),
-    });
   });
 
   app.get('/api/offers', async (_req, res) => {

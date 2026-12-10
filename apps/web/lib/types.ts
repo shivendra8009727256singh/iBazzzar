@@ -25,7 +25,7 @@ export type Address = { id?: string; name: string; phone: string; line1: string;
 export type QuoteLine = {
   listingId: string; name: string; variantLabel: string; image: string; productSlug: string; quantity: number; unitPaise: number; mrpPaise: number;
   priceSource: string; lineTotalPaise: number; discountPaise: number; totalPaise: number; taxRateBps: number; taxPaise: number | null;
-  sellerId: string; sellerName: string; returnable: boolean;
+  sellerId: string; sellerName: string; returnable: boolean; promotionId?: string | null; couponEligible?: boolean;
 };
 export type Estimate = { serviceable: boolean; reason?: string; zone?: string; minDays?: number; maxDays?: number; codAvailable?: boolean };
 export type Quote = {

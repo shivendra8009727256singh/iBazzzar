@@ -27,6 +27,43 @@ export async function lockOrder(tx, orderId) {
   return tx.order.findUnique({ where: { id: orderId }, include: { sellerOrders: true, items: true } });
 }
 
+// ───────────── Flash deal funding ─────────────
+
+/**
+ * Books IBazzzar's share of sale-event discounts for a new order. One conditional UPDATE per event: it succeeds only while
+ * the event is live and the share still fits in its budget, so two shoppers can never spend the same rupee. If it
+ * doesn't fit any more, the order is refused and the shopper sees the updated price.
+ */
+async function commitDealSupport(tx, lines, at) {
+  const byDeal = new Map();
+  for (const l of lines) if (l.dealSupportPaise > 0) byDeal.set(l.promotionId, (byDeal.get(l.promotionId) ?? 0) + l.dealSupportPaise);
+  for (const [id, amount] of byDeal) {
+    const updated = await tx.$executeRaw`
+      UPDATE promotions SET "committedPaise" = "committedPaise" + ${amount}
+       WHERE id = ${id}::uuid AND active AND "stoppedAt" IS NULL AND "startsAt" <= ${at} AND "endsAt" > ${at}
+         AND ("budgetPaise" IS NULL OR "committedPaise" + ${amount} <= "budgetPaise")`;
+    if (updated !== 1) throw new DomainError('A sale price in your cart has just ended. Please review your cart: prices have been updated.', 409, { reprice: true });
+  }
+}
+
+/** IBazzzar's share for `units` of an order line (whole paise: the line's share is always per-unit × quantity). */
+const supportFor = (item, units = item.quantity) => (toPaise(item.dealSupportPaise ?? 0) / item.quantity) * units;
+
+/**
+ * Gives IBazzzar's share back to the event budget when units won't be sold after all (cancelled or returned).
+ * `units` maps orderItemId → quantity; without it, whole lines are released.
+ */
+export async function releaseDealSupport(tx, items, units = null) {
+  const byDeal = new Map();
+  for (const item of items) {
+    if (!item.promotionId || !toPaise(item.dealSupportPaise ?? 0)) continue;
+    const n = units ? (units.get(item.id) ?? 0) : item.quantity;
+    if (n) byDeal.set(item.promotionId, (byDeal.get(item.promotionId) ?? 0) + supportFor(item, n));
+  }
+  // The database refuses a negative balance, so a double release would fail loudly instead of hiding.
+  for (const [id, amount] of byDeal) await tx.$executeRaw`UPDATE promotions SET "committedPaise" = "committedPaise" - ${amount} WHERE id = ${id}::uuid`;
+}
+
 // ───────────── Create ─────────────
 
 /**
@@ -80,6 +117,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
           quantity: l.quantity, unitPaise: l.unitPaise, unitCostPaise: costs.get(l.listingId) ?? null, mrpPaise: l.mrpPaise, lineTotalPaise: l.lineTotalPaise,
           discountPaise: l.discountPaise, taxRateBps: l.taxRateBps, taxablePaise: l.taxablePaise,
           cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise, totalPaise: l.totalPaise,
+          promotionId: l.promotionId ?? null, dealDiscountPaise: l.dealDiscountPaise ?? 0, dealSupportPaise: l.dealSupportPaise ?? 0,
         },
       });
       lineRecords.push({ listingId: l.listingId, quantity: l.quantity, orderItemId: item.id, name: l.name });
@@ -88,6 +126,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
 
   if (immediate) await inventory.deduct(tx, lineRecords, `order:${number}`);
   else await inventory.reserve(tx, lineRecords, paymentDueAt);
+  await commitDealSupport(tx, q.lines, now);
 
   if (q.coupon) {
     const coupon = await tx.coupon.findUnique({ where: { code: q.coupon.code } });
@@ -149,6 +188,7 @@ export async function applyPayment(tx, orderId, { paymentStatus, reference, acto
 
 async function cancelWhole(tx, order, { actorId, note }) {
   await inventory.releaseReservations(tx, order.id);
+  await releaseDealSupport(tx, order.items.filter((i) => order.sellerOrders.find((so) => so.id === i.sellerOrderId)?.status !== 'CANCELLED'));
   const redemption = await tx.couponRedemption.findUnique({ where: { orderId: order.id } });
   if (redemption) {
     await tx.coupon.update({ where: { id: redemption.couponId }, data: { used: { decrement: 1 } } });
@@ -178,6 +218,7 @@ export async function cancelCodBeforeShipping(tx, orderId, { ownerId }) {
   if (order.sellerOrders.some((so) => !['PENDING', 'PACKED', 'CANCELLED'].includes(so.status))) throw new DomainError('Part of this order has already shipped', 409);
   for (const so of order.sellerOrders.filter((s) => s.status !== 'CANCELLED')) {
     await restockSellerOrder(tx, order, so.id, 'Customer cancelled cash-on-delivery order');
+    await releaseDealSupport(tx, order.items.filter((i) => i.sellerOrderId === so.id));
   }
   await tx.sellerOrder.updateMany({ where: { orderId }, data: { status: 'CANCELLED' } });
   const updated = await tx.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
@@ -292,8 +333,9 @@ async function markDelivered(tx, sellerOrderId, { actorId }) {
 }
 
 /**
- * Seller earnings: gross goods at the price before platform-funded coupons, plus shipping collected,
- * minus commission on goods. Demo-simulated payments are flagged so they never count as real money.
+ * Seller earnings: gross goods at the price before platform-funded coupons, IBazzzar's share of any sale-event
+ * discount (paid to the seller on top), plus shipping collected, minus commission on goods and that share.
+ * Demo-simulated payments are flagged so they never count as real money.
  */
 async function recordEarnings(tx, so) {
   // IBazzzar's own store: the sale is the company's own revenue, not money owed to a seller — no ledger, no payout.
@@ -301,12 +343,14 @@ async function recordEarnings(tx, so) {
   const order = await tx.order.findUnique({ where: { id: so.orderId } });
   const demo = order.paymentStatus === 'DEMO_SIMULATED' || order.demo;
   const goods = so.items.reduce((s, i) => s + toPaise(i.lineTotalPaise), 0);
+  const support = so.items.reduce((s, i) => s + toPaise(i.dealSupportPaise ?? 0), 0);
   const firstItem = so.items[0];
   const product = firstItem ? await tx.catalogProduct.findUnique({ where: { id: firstItem.catalogProductId }, select: { categoryId: true } }) : null;
   const rate = await commissionRateFor(tx, product?.categoryId, so.storeId);
-  const fee = commissionPaise(goods, rate);
+  const fee = commissionPaise(goods + support, rate);
   const base = { storeId: so.storeId, orderId: so.orderId, sellerOrderId: so.id, demo };
   await tx.settlementEntry.create({ data: { ...base, kind: 'SALE', amountPaise: goods, note: `Order ${order.number}` } });
+  if (support) await tx.settlementEntry.create({ data: { ...base, kind: 'SALE', amountPaise: support, note: `IBazzzar sale support, order ${order.number}` } });
   if (toPaise(so.shippingPaise)) await tx.settlementEntry.create({ data: { ...base, kind: 'SHIPPING_FEE', amountPaise: toPaise(so.shippingPaise), note: 'Delivery charge collected' } });
   if (fee) await tx.settlementEntry.create({ data: { ...base, kind: 'COMMISSION', amountPaise: -fee, note: `${rate / 100}% marketplace commission` } });
 }
@@ -319,6 +363,7 @@ export async function sellerCancel(tx, sellerOrderId, { storeId, actorId, reason
   // Unpaid orders are not visible for fulfilment; the customer pays for the whole order or it expires.
   if (order.status === 'AWAITING_PAYMENT') throw new DomainError('This order hasn’t been paid yet', 409);
   await restockSellerOrder(tx, order, so.id, 'Seller cancelled');
+  await releaseDealSupport(tx, so.items);
   await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'CANCELLED' } });
   await history(tx, so.orderId, 'CANCELLED', { sellerOrderId: so.id, note: `Seller cancelled: ${reason}`, actorId });
   await syncOrderStatus(tx, so.orderId, actorId);
@@ -353,6 +398,7 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
   for (const [i, so] of live.entries()) {
     const extra = i === live.length - 1 ? fee : 0;
     await restockSellerOrder(tx, order, so.id, 'Customer cancelled');
+    await releaseDealSupport(tx, order.items.filter((i) => i.sellerOrderId === so.id));
     await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'CANCELLED' } });
     await history(tx, orderId, 'CANCELLED', { sellerOrderId: so.id, note: why, actorId: ownerId });
     if (isPaidOnline(order)) await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + extra, reason: withFee(why, extra), returnId: null });
@@ -379,11 +425,34 @@ async function platformFeeBack(tx, order) {
 }
 const withFee = (reason, fee) => (fee ? `${reason} (includes ${money(fee)} platform fee)` : reason);
 
-async function createRefund(tx, { order, sellerOrder, amountPaise, reason, returnId }) {
+/**
+ * Reverses a seller's booked earnings for units that came back: exactly what was credited for them (goods at the
+ * pre-coupon price, and IBazzzar's sale support), and the commission charged on that. The last units back reverse
+ * whatever commission is left, so partial returns never leave a paisa behind.
+ */
+async function reverseEarnings(tx, { order, sellerOrder, salePaise, supportPaise, reason }) {
+  const booked = await tx.settlementEntry.findMany({ where: { sellerOrderId: sellerOrder.id, kind: { in: ['SALE', 'COMMISSION', 'COMMISSION_REVERSAL', 'REFUND_ADJUSTMENT'] } } });
+  const sum = (k) => booked.filter((e) => e.kind === k).reduce((s, e) => s + toPaise(e.amountPaise), 0);
+  const sale = sum('SALE');
+  if (!sale) return; // not booked yet (or IBazzzar's own store): nothing to reverse
+  const charged = -sum('COMMISSION');
+  const commissionLeft = charged - sum('COMMISSION_REVERSAL');
+  const value = salePaise + supportPaise;
+  const reversedBefore = -sum('REFUND_ADJUSTMENT');
+  const commissionBack = reversedBefore + value >= sale ? commissionLeft : Math.min(commissionLeft, Math.round((charged * value) / sale));
+  const base = { storeId: sellerOrder.storeId, orderId: order.id, sellerOrderId: sellerOrder.id, demo: booked[0].demo };
+  if (salePaise) await tx.settlementEntry.create({ data: { ...base, kind: 'REFUND_ADJUSTMENT', amountPaise: -salePaise, note: reason } });
+  if (supportPaise) await tx.settlementEntry.create({ data: { ...base, kind: 'REFUND_ADJUSTMENT', amountPaise: -supportPaise, note: `IBazzzar sale support returned: ${reason}` } });
+  if (commissionBack) await tx.settlementEntry.create({ data: { ...base, kind: 'COMMISSION_REVERSAL', amountPaise: commissionBack, note: 'Commission returned on refund' } });
+}
+
+async function createRefund(tx, { order, sellerOrder, amountPaise, reason, returnId, units = null }) {
   const status = order.paymentStatus === 'DEMO_SIMULATED' ? 'DEMO_SIMULATED' : 'PENDING_PROVIDER';
   const refund = await tx.refund.create({ data: { orderId: order.id, storeId: sellerOrder.storeId, returnId, amountPaise, reason, status } });
-  // Reverse what the seller earned for the refunded value, if earnings were already booked.
-  const booked = await tx.settlementEntry.findMany({ where: { sellerOrderId: sellerOrder.id, kind: { in: ['SALE', 'COMMISSION'] } } });
+  // Returned units: reverse exactly what the seller was credited for them.
+  if (units) await reverseEarnings(tx, { order, sellerOrder, ...units, reason });
+  // Otherwise (staff goodwill refunds): reverse what the seller earned for the refunded value, if already booked.
+  const booked = units ? [] : await tx.settlementEntry.findMany({ where: { sellerOrderId: sellerOrder.id, kind: { in: ['SALE', 'COMMISSION'] } } });
   if (booked.length) {
     const sale = booked.filter((e) => e.kind === 'SALE').reduce((s, e) => s + toPaise(e.amountPaise), 0);
     const commission = booked.filter((e) => e.kind === 'COMMISSION').reduce((s, e) => s + toPaise(e.amountPaise), 0);
@@ -510,7 +579,16 @@ export async function receiveReturn(tx, returnId, { storeId, actorId, restockIte
   const order = await tx.order.findUnique({ where: { id: r.orderId } });
   const so = await tx.sellerOrder.findUnique({ where: { id: r.sellerOrderId } });
   const refundable = isPaidOnline(order) || order.paymentStatus === 'COD_COLLECTED' || order.paymentStatus === 'ON_TERMS';
-  const refund = refundable ? await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(r.refundPaise), reason: `Return: ${r.reason}`, returnId: r.id }) : null;
+  // The returned units: their sale value at the pre-coupon price and IBazzzar's sale support go back exactly.
+  const units = new Map(r.items.map((i) => [i.orderItemId, i.quantity]));
+  const returned = r.items.map((i) => i.orderItem);
+  const reversal = {
+    salePaise: r.items.reduce((s, i) => s + toPaise(i.orderItem.unitPaise) * i.quantity, 0),
+    supportPaise: r.items.reduce((s, i) => s + supportFor(i.orderItem, i.quantity), 0),
+  };
+  await releaseDealSupport(tx, returned, units);
+  const refund = refundable ? await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(r.refundPaise), reason: `Return: ${r.reason}`, returnId: r.id, units: reversal }) : null;
+  if (!refundable) await reverseEarnings(tx, { order, sellerOrder: so, ...reversal, reason: `Return: ${r.reason}` });
   // A return is REFUNDED only once money has actually gone back (demo refunds complete immediately).
   await tx.returnRequest.update({ where: { id: r.id }, data: { status: refund?.status === 'DEMO_SIMULATED' ? 'REFUNDED' : 'RECEIVED' } });
   await audit(tx, { actorId, action: 'return.received', entityType: 'return', entityId: r.id });

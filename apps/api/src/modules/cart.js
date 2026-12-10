@@ -19,6 +19,8 @@ export function publicQuote(q) {
       quantity: l.quantity, unitPaise: l.unitPaise, mrpPaise: l.mrpPaise, priceSource: l.priceSource,
       lineTotalPaise: l.lineTotalPaise, discountPaise: l.discountPaise, totalPaise: l.totalPaise,
       taxRateBps: l.taxRateBps, taxPaise: l.taxPaise, sellerId: l.storeId, sellerName: l.sellerName, returnable: l.returnable,
+      // The deal that sets this price, and whether a coupon can apply to the line.
+      promotionId: l.promotionId ?? null, couponEligible: l.couponEligible !== false,
     })),
     sellers: q.groups.map((g) => ({
       sellerId: g.storeId, sellerName: g.sellerName, goodsPaise: g.goodsPaise, shippingPaise: g.shippingPaise, taxPaise: g.taxPaise,

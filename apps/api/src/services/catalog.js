@@ -22,17 +22,31 @@ const listingInclude = {
   },
 };
 
-/** Live flash-deal discount (basis points) per listing. */
+/**
+ * A deal applies while it is switched on, not stopped, inside its start/end times, and (for an IBazzzar event that
+ * shares the discount) while its budget lasts. Only approved products take part.
+ */
+export const liveDealWhere = (at = new Date()) => ({
+  active: true, stoppedAt: null, startsAt: { lte: at }, endsAt: { gt: at },
+});
+const DEAL_FIELDS = { id: true, kind: true, name: true, discountBps: true, endsAt: true, platformShareBps: true, allowCoupons: true, budgetPaise: true, committedPaise: true, storeId: true };
+
+/** Live flash deal per listing (the biggest, if a listing were ever in two). */
 export async function activePromotions(db, listingIds, at = new Date()) {
   if (!listingIds.length) return new Map();
   const rows = await db.promotionItem.findMany({
-    where: { listingId: { in: listingIds }, promotion: { active: true, startsAt: { lte: at }, endsAt: { gt: at } } },
-    include: { promotion: { select: { id: true, name: true, discountBps: true, endsAt: true } } }, relationLoadStrategy: 'join',
+    where: { listingId: { in: listingIds }, status: 'APPROVED', promotion: liveDealWhere(at) },
+    include: { promotion: { select: DEAL_FIELDS } }, relationLoadStrategy: 'join',
   });
   const best = new Map();
   for (const r of rows) {
+    const p = r.promotion;
+    // An event whose IBazzzar budget is used up no longer lowers prices.
+    if (p.budgetPaise != null && toPaise(p.committedPaise) >= toPaise(p.budgetPaise)) continue;
     const current = best.get(r.listingId);
-    if (!current || r.promotion.discountBps > current.discountBps) best.set(r.listingId, r.promotion);
+    if (!current || p.discountBps > current.discountBps) {
+      best.set(r.listingId, { ...p, budgetPaise: p.budgetPaise == null ? null : toPaise(p.budgetPaise), committedPaise: toPaise(p.committedPaise) });
+    }
   }
   return best;
 }
@@ -77,7 +91,9 @@ export function shapeListing(row, promotion) {
     mrpPaise: toPaise(row.mrpPaise),
     dealPaise,
     effectivePaise: dealPaise ?? pricePaise,
-    promotion: promotion ? { id: promotion.id, name: promotion.name, discountBps: promotion.discountBps, endsAt: promotion.endsAt } : null,
+    promotion: promotion ? { id: promotion.id, kind: promotion.kind, name: promotion.name, discountBps: promotion.discountBps, endsAt: promotion.endsAt } : null,
+    // Pricing only (never sent to the browser): who funds the discount and whether coupons stack.
+    deal: promotion ? { id: promotion.id, kind: promotion.kind, name: promotion.name, discountBps: promotion.discountBps, platformShareBps: promotion.platformShareBps, allowCoupons: promotion.allowCoupons, budgetPaise: promotion.budgetPaise, committedPaise: promotion.committedPaise } : null,
     moq: row.moq,
     bulkPackUnits: row.bulkPackUnits,
     wholesaleEnabled: row.wholesaleEnabled,
@@ -172,7 +188,8 @@ export async function searchCatalog(db, filters, { take, skip }) {
     CROSS JOIN LATERAL (
       SELECT COALESCE(MAX(p."discountBps"), 0) AS deal_bps
       FROM promotion_items pi JOIN promotions p ON p.id = pi."promotionId"
-      WHERE pi."listingId" = l.id AND p.active AND p."startsAt" <= now() AND p."endsAt" > now()
+      WHERE pi."listingId" = l.id AND pi.status = 'APPROVED' AND p.active AND p."stoppedAt" IS NULL AND p."startsAt" <= now() AND p."endsAt" > now()
+        AND (p."budgetPaise" IS NULL OR p."committedPaise" < p."budgetPaise")
     ) promo
     CROSS JOIN LATERAL (
       SELECT l."pricePaise" - floor(l."pricePaise" * promo.deal_bps / 10000) AS effective,
