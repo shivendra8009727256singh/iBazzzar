@@ -154,10 +154,12 @@ export function ProductDetail({ data }: { data: Detail }) {
   const off = percentOff(unit, offer.mrpPaise);
 
   const go = async (buy: boolean) => {
-    setBusy(buy ? 'buy' : 'add');
+    // "Buy now" checks out this item alone and leaves the cart as it is; "Add to cart" adds it to the cart.
+    if (buy) { setBusy('buy'); router.push(`/checkout?buy=${offer.listingId}&qty=${quantity}`); return; }
+    setBusy('add');
     try {
       await add(offer.listingId, quantity);
-      if (buy) router.push('/checkout'); else toast.success('Added to cart', { action: { label: 'View cart', onClick: () => router.push('/cart') } });
+      toast.success('Added to cart', { action: { label: 'View cart', onClick: () => router.push('/cart') } });
     } catch { /* toast already shown */ } finally { setBusy(null); }
   };
   const share = async () => {

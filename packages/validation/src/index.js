@@ -172,6 +172,8 @@ export const checkoutSchema = z.object({
   paymentMethod: z.enum(paymentMethods).default('ONLINE'),
   billingGstin: gstinSchema.optional(),
   expectedTotalPaise: paise().optional(),
+  /** "Buy now" from a product page: only that item is ordered, and the cart is left exactly as it was. */
+  buyNow: z.boolean().default(false),
 });
 
 // ───────────── Catalogue ─────────────

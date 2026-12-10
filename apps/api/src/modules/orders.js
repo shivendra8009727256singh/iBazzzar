@@ -106,8 +106,8 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
         const count = await tx.address.count({ where: { userId: user.id } });
         if (count < 10) await tx.address.create({ data: { userId: user.id, label: 'Home', ...input.address, isDefault: count === 0 } });
       }
-      // The ordered items leave the saved cart.
-      const cart = await tx.cart.findUnique({ where: { userId: user.id } });
+      // The ordered items leave the saved cart (not for "Buy now", which never touched the cart).
+      const cart = input.buyNow ? null : await tx.cart.findUnique({ where: { userId: user.id } });
       if (cart) await tx.cartItem.deleteMany({ where: { cartId: cart.id, savedForLater: false, listingId: { in: input.items.map((i) => i.listingId) } } });
       return created;
     });

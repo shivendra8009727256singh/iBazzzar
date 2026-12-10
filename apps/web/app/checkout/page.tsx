@@ -1,8 +1,8 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, MapPin, Truck, CreditCard, Banknote, Landmark, CheckCircle2, Pencil, Check } from 'lucide-react';
 import { toast } from 'sonner';
@@ -57,10 +57,23 @@ function StepCard({ n, title, icon: Icon, state, summary, onChange, children }: 
 }
 
 export default function CheckoutPage() {
+  return <Suspense fallback={<div className="container-page py-10"><Skeleton className="h-96" /></div>}><Checkout /></Suspense>;
+}
+
+function Checkout() {
   const router = useRouter();
   const qc = useQueryClient();
   const { user, loading } = useSession();
-  const { lines, mode, ready, clearLocal } = useCart();
+  const cart = useCart();
+  const { mode, ready, clearLocal } = cart;
+  // "Buy now" from a product page (/checkout?buy=<listing>&qty=<n>): only that item, and the cart stays as it is.
+  // From the cart (/checkout): everything in the cart.
+  const params = useSearchParams();
+  const buyId = params.get('buy');
+  const buyNow = !!buyId && /^[0-9a-f-]{36}$/i.test(buyId);
+  const buyQty = Math.min(10000, Math.max(1, Math.floor(Number(params.get('qty')) || 1)));
+  const lines = useMemo(() => (buyNow ? [{ listingId: buyId!, quantity: buyQty }] : cart.lines), [buyNow, buyId, buyQty, cart.lines]);
+  const cartCount = cart.lines.length;
   const [step, setStep] = useState(0);
   const [address, setAddress] = useState<Address>(emptyAddress);
   const [addressId, setAddressId] = useState<string | null>(null);
@@ -69,7 +82,8 @@ export default function CheckoutPage() {
   const [method, setMethod] = useState<Method>(mode === 'BUSINESS' ? 'BANK_TRANSFER' : 'ONLINE');
   const [gstin, setGstin] = useState('');
   const [coupon, setCoupon] = useState<string | undefined>();
-  useEffect(() => { try { setCoupon(sessionStorage.getItem('ibazzzar.coupon') || undefined); } catch { /* ignore */ } }, []);
+  // The cart's coupon belongs to the cart; "Buy now" starts without it.
+  useEffect(() => { if (buyNow) return; try { setCoupon(sessionStorage.getItem('ibazzzar.coupon') || undefined); } catch { /* ignore */ } }, [buyNow]);
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState<{ order: Order; payment: PaymentInfo } | null>(null);
   const [idempotencyKey] = useState(newKey);
@@ -165,12 +179,12 @@ export default function CheckoutPage() {
     setBusy(true); errors.clear();
     try {
       const res = await post<{ order: Order; payment: PaymentInfo }>('/checkout', {
-        items: lines.map(({ listingId, quantity }) => ({ listingId, quantity })), mode, ...(coupon ? { couponCode: coupon } : {}),
+        items: lines.map(({ listingId, quantity }) => ({ listingId, quantity })), mode, ...(coupon ? { couponCode: coupon } : {}), buyNow,
         address: addressPayload(address), saveAddress: !!user && !addressId && saveAddress, paymentMethod: method,
         ...(gstin ? { billingGstin: gstin.toUpperCase() } : {}), expectedTotalPaise: quote.totalPaise,
         ...(!user ? { guest } : {}),
       }, { idempotencyKey });
-      clearLocal(lines.map((l) => l.listingId));
+      if (!buyNow) clearLocal(lines.map((l) => l.listingId));
       qc.invalidateQueries({ queryKey: ['me'] });
       setPlaced(res);
       if (res.payment.required && res.order.paymentMethod === 'ONLINE' && res.payment.provider === 'razorpay') {
@@ -191,9 +205,14 @@ export default function CheckoutPage() {
           <h1 className="text-2xl flex items-center gap-2"><Lock size={20} className="text-forest" />Secure checkout</h1>
           <Steps steps={STEPS} current={step} />
         </div>
+        {buyNow && (
+          <div className="mb-5"><Alert tone="info" title="Buying just this item">
+            {cartCount ? <>The {cartCount} item{cartCount === 1 ? '' : 's'} in your cart stay there for later. <Link href="/checkout" className="link">Check out your whole cart instead</Link></> : 'Your cart isn’t changed.'}
+          </Alert></div>
+        )}
         {errors.message && <div className="mb-5"><Alert>{errors.message}</Alert></div>}
         {couponNotice && <div className="mb-5"><Alert tone="warning">{couponNotice}. Your total has been updated.</Alert></div>}
-        {quoteError && !(quoteError instanceof ApiError && quoteError.fields?.coupon) && <div className="mb-5"><Alert>{(quoteError as Error).message} <Link href="/cart" className="underline">Review your cart</Link></Alert></div>}
+        {quoteError && !(quoteError instanceof ApiError && quoteError.fields?.coupon) && <div className="mb-5"><Alert>{(quoteError as Error).message} {buyNow ? <Link href="/products" className="underline">Back to products</Link> : <Link href="/cart" className="underline">Review your cart</Link>}</Alert></div>}
 
         <div className="grid gap-5 lg:grid-cols-[1fr_380px] items-start">
           <div className="grid gap-4 content-start min-w-0">
@@ -203,7 +222,7 @@ export default function CheckoutPage() {
               <div className="grid gap-5">
                 {!user && (
                   <div className="grid gap-4 sm:grid-cols-2 rounded-xl bg-cream p-4">
-                    <p className="sm:col-span-2 text-sm">Checking out as a guest. Have an account? <Link href="/login?next=/checkout" className="link">Sign in</Link> — your cart comes with you.</p>
+                    <p className="sm:col-span-2 text-sm">Checking out as a guest. Have an account? <Link href={`/login?next=${encodeURIComponent(buyNow ? `/checkout?buy=${buyId}&qty=${buyQty}` : '/checkout')}`} className="link">Sign in</Link>{buyNow ? '.' : ' — your cart comes with you.'}</p>
                     <Field label="Your name" required error={errors.field('name')}><Input value={guest.name} autoComplete="name" onChange={(e) => setGuest({ ...guest, name: e.target.value })} /></Field>
                     <Field label="Email" required error={errors.field('email')} hint="For your order confirmation"><Input type="email" autoComplete="email" value={guest.email} onChange={(e) => setGuest({ ...guest, email: e.target.value })} /></Field>
                     <Field label="Mobile number" required error={errors.field('phone')}><Input inputMode="numeric" maxLength={10} value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value.replace(/\D/g, '') })} /></Field>
