@@ -430,7 +430,8 @@ async function scoreProducts(db, products, rules) {
     const score = 0.35 * discount + 0.25 * ratingScore + 0.2 * sales + 0.1 * stock + 0.1 * (reliability.get(p.sellerId) ?? 0.8);
     // Banner-worthy: enough stock, and no poor rating (products with fewer than 3 reviews aren't judged on rating yet).
     const heroOk = p.stock >= rules.heroMinStock && (r.count < 3 || r.avg >= rules.heroMinRating);
-    return { ...p, score: Math.round(score * 1000) / 1000, rating: r.count ? Math.round(r.avg * 10) / 10 : null, reviewCount: r.count, heroOk };
+    // Same shape as every product card's rating ({ average, count }), which the cards read.
+    return { ...p, score: Math.round(score * 1000) / 1000, rating: r.count ? { average: Math.round(r.avg * 10) / 10, count: r.count } : null, heroOk };
   });
 }
 

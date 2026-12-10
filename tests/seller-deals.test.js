@@ -255,6 +255,14 @@ describe('The Deals page', () => {
     expect(page.banner.event.name).toBe('Festive Sale');
     expect(page.live.some((p) => p.listingId === C)).toBe(true);
     for (const p of page.live) expect(p.score).toBeGreaterThan(0);
+    // Every product keeps the rating shape cards read ({ average, count } or null) — the home page renders these too.
+    const review = await ctx.prisma.orderItem.findFirst({ where: { listingId: C } });
+    await ctx.prisma.review.create({ data: { catalogProductId: review.catalogProductId, orderItemId: review.id, userId: (await ctx.prisma.order.findUnique({ where: { id: review.orderId } })).userId, rating: 4, title: 'Good', body: 'Works well and arrived on time.', authorName: 'Asha', status: 'PUBLISHED' } });
+    const again = (await ctx.agent().get('/api/deals')).body;
+    for (const p of [...again.live, ...again.deals.flatMap((d) => d.products)]) {
+      if (p.rating !== null && p.rating !== undefined) expect(p.rating).toEqual({ average: expect.any(Number), count: expect.any(Number) });
+    }
+    expect(again.live.find((p) => p.listingId === C)?.rating).toEqual({ average: 4, count: 1 });
 
     await ctx.prisma.promotion.updateMany({ where: { kind: 'EVENT' }, data: { active: false } });
     for (const [who, listing] of [[seller, B], [other, X]]) {

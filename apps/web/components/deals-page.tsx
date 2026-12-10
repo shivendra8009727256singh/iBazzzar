@@ -13,7 +13,7 @@ import { ProductGrid } from './product-card';
 import { CountdownBoxes } from './home-sections';
 import { TILE_BG } from '@/lib/tiles';
 
-export type DealProduct = Product & { score?: number; rating?: number | null; reviewCount?: number; upcomingDealPricePaise?: number };
+export type DealProduct = Product & { score?: number; upcomingDealPricePaise?: number };
 export type Slide = { promotionId: string; name: string; description: string; discountBps: number; endsAt: string; seller: string; product: DealProduct };
 export type EventBanner = { id: string; name: string; description: string; discountBps: number; startsAt: string; endsAt: string; bannerUrl: string | null; products: DealProduct[] };
 const pct = (bps: number) => Math.round(bps / 100);
@@ -76,7 +76,7 @@ export function DealSlider({ slides, bg }: { slides: Slide[]; bg: string }) {
           </h1>
           <p className="text-white/85 mt-1 text-[15px] md:text-[17px] line-clamp-2">{p.name}</p>
           <p className="mt-1 text-[22px] font-bold">{formatMoney(p.pricePaise)} <span className="text-base font-normal text-white/70 line-through">{formatMoney(p.listPricePaise ?? p.mrpPaise)}</span>
-            {p.rating != null && <span className="ml-3 inline-flex items-center gap-1 text-sm font-semibold align-middle"><Star size={14} fill="currentColor" className="text-[#ffd98a]" />{p.rating} ({p.reviewCount})</span>}</p>
+            {p.rating && p.rating.count > 0 && <span className="ml-3 inline-flex items-center gap-1 text-sm font-semibold align-middle"><Star size={14} fill="currentColor" className="text-[#ffd98a]" />{p.rating.average.toFixed(1)} ({p.rating.count})</span>}</p>
           <div className="mt-5 flex flex-wrap items-end gap-5">
             <CountdownBoxes endsAt={s.endsAt} />
             <Link href={`/products/${p.slug}`} className="btn bg-white text-ink hover:bg-ivory rounded-full">Shop this deal<ArrowRight size={16} /></Link>
