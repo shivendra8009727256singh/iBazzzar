@@ -7,6 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/format';
 import type { User } from '@/lib/types';
 import { useSession } from './providers';
+import { Avatar } from './profile-photo';
 
 export type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean; badge?: number };
 
@@ -32,7 +33,7 @@ export function WorkspaceShell({ title, nav, children, header, gate }: { title: 
         <aside aria-label={`${title} menu`} className="min-w-0 lg:py-6 lg:overflow-y-auto no-scrollbar print:hidden">
           <div className="lg:rounded-3xl lg:bg-white lg:border lg:border-line lg:shadow-card lg:p-3">
           <div className="hidden lg:flex items-center gap-3 px-2 pt-1 pb-3 mb-2 border-b border-line">
-            <span className="size-10 shrink-0 rounded-xl bg-gradient-to-br from-emerald to-forest text-gold-light grid place-items-center font-display">{user.name.charAt(0).toUpperCase()}</span>
+            <Avatar name={user.name} url={user.avatarUrl} rounded="rounded-xl" className="size-10 bg-gradient-to-br from-emerald to-forest text-gold-light font-display font-normal text-sm" />
             <span className="min-w-0"><span className="block font-semibold text-[14.5px] truncate">{user.name}</span><span className="block text-[12px] text-muted">{title}</span></span>
           </div>
           <nav className="flex lg:flex-col gap-1.5 lg:gap-0.5 overflow-x-auto no-scrollbar -mx-4 px-4 lg:mx-0 lg:px-0 pb-2 lg:pb-0">

@@ -9,6 +9,7 @@ import { audit } from '../lib/audit.js';
 import { verifyPassword } from '../lib/security.js';
 import { uuid } from '../../../../packages/validation/src/index.js';
 import * as invitations from '../services/invitations.js';
+import { forgetAvatar } from './profile.js';
 
 const m = toPaise;
 const OPEN_ORDER = ['AWAITING_PAYMENT', 'CONFIRMED', 'PARTIALLY_SHIPPED', 'SHIPPED'];
@@ -32,7 +33,7 @@ export async function deletionBlockers(db, userId) {
   return reasons;
 }
 
-export function registerAccount(app, { prisma, config }) {
+export function registerAccount(app, { prisma, config, storage }) {
   // ───────────── Team invitations addressed to me ─────────────
   app.get('/api/account/invitations', requireAuth, async (req, res) => {
     res.json({ invitations: await invitations.pendingForUser(prisma, req.user), emailConfirmed: Boolean(req.user.emailVerifiedAt) });
@@ -50,7 +51,7 @@ export function registerAccount(app, { prisma, config }) {
   app.get('/api/account/export', requireAuth, async (req, res) => {
     const id = req.user.id;
     const [user, addresses, orders, reviews, tickets, notifications, wishlist, sessions] = await Promise.all([
-      prisma.user.findUnique({ where: { id }, select: { name: true, email: true, phone: true, createdAt: true, emailVerifiedAt: true, marketingOptIn: true, termsAcceptedAt: true } }),
+      prisma.user.findUnique({ where: { id }, select: { name: true, email: true, phone: true, avatarUrl: true, createdAt: true, emailVerifiedAt: true, marketingOptIn: true, termsAcceptedAt: true } }),
       prisma.address.findMany({ where: { userId: id } }),
       prisma.order.findMany({ where: { userId: id }, orderBy: { createdAt: 'desc' }, include: { items: { select: { name: true, variantLabel: true, quantity: true, totalPaise: true } }, refunds: { select: { amountPaise: true, status: true, createdAt: true } } } }),
       prisma.review.findMany({ where: { userId: id }, include: { product: { select: { name: true } } } }),
@@ -83,6 +84,7 @@ export function registerAccount(app, { prisma, config }) {
     const input = z.object({ password: z.string().min(1, 'Enter your password'), confirm: z.literal('DELETE', { message: 'Type DELETE to confirm' }), reason: z.string().trim().max(300).optional() }).parse(req.body);
     if (!await verifyPassword(input.password, req.user.passwordHash)) throw new DomainError('Your password is incorrect', 401, { password: 'This password is incorrect' });
     const id = req.user.id;
+    let photoKeys = [];
     await transaction(prisma, async (tx) => {
       const reasons = await deletionBlockers(tx, id);
       if (reasons.length) throw new DomainError(reasons[0], 409, { reasons });
@@ -95,12 +97,14 @@ export function registerAccount(app, { prisma, config }) {
       await tx.emailOutbox.deleteMany({ where: { userId: id, status: { in: ['PENDING', 'FAILED'] } } });
       await tx.review.updateMany({ where: { userId: id }, data: { authorName: 'Former customer' } });
       await tx.session.deleteMany({ where: { userId: id } });
+      photoKeys = await forgetAvatar(tx, id);
       await tx.user.update({
         where: { id },
-        data: { name: 'Deleted customer', email: `deleted+${id}@deleted.invalid`, phone: null, passwordHash: 'deleted$locked', status: 'DELETED', deletedAt: new Date(), marketingOptIn: false, emailVerifiedAt: null, failedLogins: 0, lockedUntil: null },
+        data: { name: 'Deleted customer', email: `deleted+${id}@deleted.invalid`, phone: null, avatarUrl: null, passwordHash: 'deleted$locked', status: 'DELETED', deletedAt: new Date(), marketingOptIn: false, emailVerifiedAt: null, failedLogins: 0, lockedUntil: null },
       });
       await audit(tx, { actorId: id, action: 'user.deleted-self', entityType: 'user', entityId: id, metadata: { reason: input.reason ?? null } });
     });
+    await Promise.all(photoKeys.map((k) => storage.remove(k)));
     res.clearCookie(SESSION_COOKIE, { ...cookieOptions(config), maxAge: undefined });
     for (const path of LEGACY_COOKIE_PATHS) res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', secure: config.production, path });
     res.json({ ok: true });

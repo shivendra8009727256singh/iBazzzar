@@ -17,6 +17,7 @@ import { useCart, useSession } from './providers';
 import { Logo } from './logo';
 import { SearchBox } from './search-box';
 import { useSite } from './site-context';
+import { Avatar } from './profile-photo';
 
 /** The top strip message, set in Admin → Settings → Brand & site. */
 function Announcement() {
@@ -76,12 +77,12 @@ function AccountMenu() {
       </Link>
       <Dropdown.Root>
         <Dropdown.Trigger className="btn btn-ghost btn-sm gap-2" aria-label="Account menu">
-          <span className="size-7 rounded-full bg-emerald text-gold-light grid place-items-center text-[13px] font-bold">{user.name.charAt(0).toUpperCase()}</span>
+          <Avatar name={user.name} url={user.avatarUrl} className="size-7 bg-emerald text-gold-light text-[11px]" />
           <span className="hidden lg:inline max-w-[110px] truncate">{user.name.split(' ')[0]}</span><ChevronDown size={15} />
         </Dropdown.Trigger>
         <Dropdown.Portal>
           <Dropdown.Content align="end" sideOffset={8} className="z-50 w-64 card p-1.5 animate-fade-up">
-            <div className="px-3 py-2 border-b border-line mb-1"><p className="font-semibold truncate">{user.name}</p><p className="text-xs text-muted truncate">{user.email}</p></div>
+            <div className="px-3 py-2 border-b border-line mb-1 flex items-center gap-3"><Avatar name={user.name} url={user.avatarUrl} className="size-10 bg-emerald text-gold-light text-sm" /><span className="min-w-0"><p className="font-semibold truncate">{user.name}</p><p className="text-xs text-muted truncate">{user.email}</p></span></div>
             <Dropdown.Item asChild><Link href="/account" className={item}><UserIcon size={16} />My account</Link></Dropdown.Item>
             <Dropdown.Item asChild><Link href="/account/orders" className={item}><Package size={16} />Orders</Link></Dropdown.Item>
             <Dropdown.Item asChild><Link href="/wishlist" className={item}><Heart size={16} />Wishlist</Link></Dropdown.Item>

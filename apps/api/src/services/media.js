@@ -32,6 +32,14 @@ export async function processImage(buffer, { minSize = 300, maxSize = 1600 } = {
   return { data, mime: 'image/webp', width: info.width, height: info.height };
 }
 
+/** Profile photos: cropped square in the browser, stored as a 512 × 512 WebP (centre-cropped if it isn't square). */
+export async function processAvatar(buffer) {
+  const image = await processImage(buffer, { minSize: 96, maxSize: 4000 });
+  const { data, info } = await sharp(image.data).resize(AVATAR_SIZE, AVATAR_SIZE, { fit: 'cover', position: 'centre' }).webp({ quality: 86 }).toBuffer({ resolveWithObject: true });
+  return { data, mime: 'image/webp', width: info.width, height: info.height };
+}
+export const AVATAR_SIZE = 512;
+
 /** Business documents (GST certificate, drawings, specs): PDF or image. */
 export async function processDocument(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) throw new DomainError('Choose a file to upload');

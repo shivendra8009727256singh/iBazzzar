@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard, Users, Shield, Building2, Store, ClipboardCheck, FolderTree, Tag, Package, Boxes, ShoppingCart, FileText, CreditCard, RotateCcw,
   Wallet, Truck, Undo2, Zap, Ticket, LayoutTemplate, Image as ImageIcon, Bell, LifeBuoy, BarChart3, ScrollText, Settings, LogOut, LineChart, Star,
-  PanelLeftClose, PanelLeftOpen, ExternalLink, ChevronDown, ChevronRight, X, CheckCircle2, Mail,
+  PanelLeftClose, PanelLeftOpen, ExternalLink, ChevronDown, ChevronRight, X, CheckCircle2, Mail, UserCog,
 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn } from '@/lib/format';
@@ -22,6 +22,8 @@ import * as X2 from '@/components/admin/platform';
 import { OwnStore } from '@/components/admin/own-store';
 import { AnalyticsPage } from '@/components/admin/insights';
 import { Dashboard } from '@/components/admin/dashboard';
+import { AdminProfile } from '@/components/admin/profile';
+import { Avatar } from '@/components/profile-photo';
 
 type Item = { id: string; label: string; icon: typeof Users; cap: string; group: string };
 const ITEMS: Item[] = [
@@ -65,6 +67,8 @@ const ITEMS: Item[] = [
   { id: 'store/profit', label: 'Profit', icon: LineChart, cap: 'store.manage', group: 'Our store' },
   { id: 'store/settings', label: 'Store settings', icon: Settings, cap: 'store.manage', group: 'Our store' },
 ];
+
+const PROFILE_ITEM: Item = { id: 'profile', label: 'My profile', icon: UserCog, cap: '', group: 'Account' };
 
 type Meta = { roles: string[]; capabilities: string[]; labels: Record<string, string> };
 const COLLAPSE_KEY = 'ib-admin-sidebar-collapsed';
@@ -130,21 +134,21 @@ function AttentionBell() {
   );
 }
 
-function UserMenu({ name, email, role, onSignOut }: { name: string; email: string; role: string; onSignOut: () => void }) {
+function UserMenu({ name, email, avatarUrl, role, onSignOut }: { name: string; email: string; avatarUrl: string | null; role: string; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
-  const initials = name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   return (
     <div ref={ref} className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="Account menu"
         className="flex items-center gap-2.5 rounded-full border border-line bg-white pl-1 pr-3 py-1 hover:border-forest transition">
-        <span className="size-8 rounded-full bg-forest text-white grid place-items-center text-sm font-bold">{initials}</span>
+        <Avatar name={name} url={avatarUrl} className="size-8 bg-forest text-white text-sm" />
         <span className="hidden md:block text-left leading-tight"><span className="block text-sm font-semibold">{name}</span><span className="block text-[11.5px] text-muted">{role}</span></span>
         <ChevronDown size={15} className="text-muted" />
       </button>
       {open && (
         <div className="absolute right-0 mt-2 w-64 card shadow-lift p-2 z-40">
-          <div className="px-2 py-2 border-b border-line mb-1"><p className="font-semibold text-sm">{name}</p><p className="text-xs text-muted truncate">{email}</p><p className="text-xs text-forest font-semibold mt-0.5">{role}</p></div>
+          <div className="px-2 py-2 border-b border-line mb-1 flex items-center gap-3"><Avatar name={name} url={avatarUrl} className="size-10 bg-forest text-white text-sm" /><span className="min-w-0"><p className="font-semibold text-sm truncate">{name}</p><p className="text-xs text-muted truncate">{email}</p><p className="text-xs text-forest font-semibold mt-0.5">{role}</p></span></div>
+          <Link href="/admin/profile" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-cream"><UserCog size={15} />My profile</Link>
           <Link href="/" className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-cream"><ExternalLink size={15} />Open the storefront</Link>
           <button type="button" onClick={onSignOut} className="w-full flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-danger hover:bg-danger-bg"><LogOut size={15} />Sign out</button>
         </div>
@@ -199,8 +203,10 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
   const isAdmin = meta.data.roles.includes('ADMIN');
   const roleLabel = meta.data.roles.map((r) => meta.data.labels[r] ?? r).join(', ');
   const visible = ITEMS.filter((i) => can(i.cap));
+  // Every staff member's own profile (photo, name, password): opened from the account menu, not listed in the sidebar.
+  const profile = current === 'profile' ? PROFILE_ITEM : undefined;
   // Exact match first, else the longest section the path sits under (store/products/new → store/products).
-  const active = visible.find((i) => i.id === current)
+  const active = profile ?? visible.find((i) => i.id === current)
     ?? [...visible].filter((i) => i.id && current.startsWith(`${i.id}/`)).sort((a, b) => b.id.length - a.id.length)[0]
     ?? visible[0];
   const groups = [...new Set(visible.map((i) => i.group))];
@@ -209,6 +215,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
     '': <Dashboard can={can} />, analytics: <AnalyticsPage />, customers: <P.Customers can={can} />, organizations: <P.Organizations can={can} />, sellers: <P.Sellers can={can} />, staff: <P.StaffRoles isAdmin={isAdmin} />,
     moderation: <K.Moderation />, products: <K.Products can={can} />, categories: <K.Categories can={can} />, brands: <K.Brands />, inventory: <K.Inventory />, reviews: <K.Reviews />,
     orders: <C.Orders can={can} />, b2b: <C.B2B />, shipping: <C.Shipping can={can} />, returns: <C.Returns />, promotions: <C.Promotions />, coupons: <C.Coupons />,
+    profile: <AdminProfile />,
     payments: <C.Payments />, refunds: <C.Refunds can={can} />, finance: <C.Finance can={can} />,
     cms: <X2.Cms />, media: <X2.Media />, notifications: <X2.Broadcast />, emails: <X2.Emails />, support: <X2.SupportQueue />, reports: <X2.Reports caps={caps} />, audit: <X2.Audit />, settings: <X2.SettingsPanel canFinance={can('finance.manage')} />,
   };
@@ -275,7 +282,7 @@ export default function AdminPage({ params }: { params: Promise<{ section?: stri
             <div className="flex-1 min-w-0"><Suspense fallback={null}><GlobalSearch /></Suspense></div>
             <Link href="/" target="_blank" className="hidden sm:inline-flex btn btn-outline btn-sm min-h-10 rounded-xl"><ExternalLink size={15} />Website</Link>
             <AttentionBell />
-            <UserMenu name={user.name} email={user.email} role={roleLabel} onSignOut={signOut} />
+            <UserMenu name={user.name} email={user.email} avatarUrl={user.avatarUrl} role={roleLabel} onSignOut={signOut} />
           </div>
         </header>
         <main className="px-4 md:px-6 py-5 max-w-[1480px] print:p-0">

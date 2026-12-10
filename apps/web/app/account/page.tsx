@@ -10,6 +10,8 @@ import type { Order, User } from '@/lib/types';
 import { cn, formatDate } from '@/lib/format';
 import { OrderRow } from '@/components/order-bits';
 import { MyInvitations } from '@/components/team-invitations';
+import { Avatar } from '@/components/profile-photo';
+import { useSession } from '@/components/providers';
 import { Alert, Button, Empty, Skeleton, StatusBadge } from '@/components/ui';
 
 type Summary = { user: User; orderCount: number; activeOrders: number; wishlist: number; openTickets: number; unread: number };
@@ -27,12 +29,12 @@ const QUICK = [
 
 function Overview() {
   const welcome = useSearchParams().get('welcome');
+  const { user: session } = useSession();
   const { data } = useQuery({ queryKey: ['account-summary'], queryFn: () => api<Summary>('/account/summary') });
   const { data: orders } = useQuery({ queryKey: ['orders', 1, ''], queryFn: () => api<{ orders: Order[] }>('/orders?limit=3') });
   const resend = useMutation({ mutationFn: () => post<{ message: string }>('/auth/verify-email/resend'), onSuccess: (r) => toast.success(r.message), onError: (e) => toast.error(e.message) });
   if (!data) return <div className="grid gap-4"><Skeleton className="h-40 rounded-3xl" /><div className="grid grid-cols-2 xl:grid-cols-4 gap-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}</div></div>;
   const u = data.user;
-  const initials = u.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
   const stats = [
     { href: '/account/orders', label: 'Orders in progress', value: data.activeOrders, hint: `${data.orderCount} in total`, icon: Package },
     { href: '/wishlist', label: 'Wishlist', value: data.wishlist, hint: 'Saved items', icon: Heart },
@@ -46,7 +48,9 @@ function Overview() {
         <span className="absolute -right-16 -top-20 size-72 rounded-full bg-white/[0.07]" aria-hidden />
         <span className="absolute right-[25%] -bottom-24 size-56 rounded-full bg-gold/20 blur-2xl" aria-hidden />
         <div className="relative flex flex-wrap items-center gap-4 md:gap-5">
-          <span className="size-16 md:size-20 rounded-2xl bg-gradient-to-br from-gold-light to-gold text-deep grid place-items-center font-display text-2xl md:text-3xl shadow-lift">{initials}</span>
+          <Link href="/account/profile" aria-label={session?.avatarUrl ? 'Change profile photo' : 'Add a profile photo'} className="rounded-2xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gold/40">
+            <Avatar name={u.name} url={session?.avatarUrl} rounded="rounded-2xl" className="size-16 md:size-20 bg-gradient-to-br from-gold-light to-gold text-deep font-display font-normal text-2xl md:text-3xl shadow-lift" />
+          </Link>
           <div className="flex-1 min-w-[180px]">
             <p className="text-white/70 text-sm">{welcome ? 'Your account is ready. Happy shopping!' : greeting()}</p>
             <h1 className="text-[28px] md:text-[36px] text-white truncate">Hello, {u.name.split(' ')[0]}</h1>

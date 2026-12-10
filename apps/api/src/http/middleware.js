@@ -90,7 +90,7 @@ export function publicUser(user, session) {
   const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role }));
   const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role }));
   return {
-    id: user.id, name: user.name, email: user.email, phone: user.phone, emailVerifiedAt: user.emailVerifiedAt,
+    id: user.id, name: user.name, email: user.email, phone: user.phone, avatarUrl: user.avatarUrl ?? null, emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt, marketingOptIn: user.marketingOptIn,
     // Staff: whether this session still has to pass the emailed sign-in code (one from before email codes).
     mfaRequired: roles.length > 0 && !session?.mfaVerifiedAt,

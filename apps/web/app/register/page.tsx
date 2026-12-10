@@ -4,10 +4,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { ShoppingBag, Building2, Store } from 'lucide-react';
+import { toast } from 'sonner';
 import { post } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { AuthShell } from '@/components/auth-shell';
 import { Alert, Button, Checkbox, Field, Input, useFormErrors } from '@/components/ui';
+import { ProfilePhotoField, saveProfilePhoto } from '@/components/profile-photo';
 import { BusinessProfileFields, SellerProfileFields, businessPayload, sellerPayload, emptyBusiness, emptySeller } from '@/components/profile-forms';
 
 type Kind = 'customer' | 'business' | 'seller';
@@ -26,6 +28,7 @@ function RegisterForm() {
   const [account, setAccount] = useState({ name: '', email: '', phone: '', password: '', confirm: '', acceptTerms: false, marketingOptIn: false });
   const [business, setBusiness] = useState(emptyBusiness);
   const [seller, setSeller] = useState(emptySeller);
+  const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const errors = useFormErrors();
 
@@ -37,6 +40,10 @@ function RegisterForm() {
     try {
       const { confirm: _c, ...base } = account;
       await post('/auth/register', { accountType: kind, ...base, ...(kind === 'business' ? { business: businessPayload(business) } : {}), ...(kind === 'seller' ? { seller: sellerPayload(seller) } : {}) });
+      // The photo is uploaded once the account exists. If it fails the account is still created; it can be added later.
+      if (photo) {
+        try { await saveProfilePhoto(photo); } catch { toast.info('Your account is ready. The photo didn’t upload; you can add it from Profile & security.'); }
+      }
       await qc.invalidateQueries();
       router.push(kind === 'seller' ? '/seller' : kind === 'business' ? '/business' : '/account?welcome=1');
       router.refresh();
@@ -63,6 +70,7 @@ function RegisterForm() {
 
         <section className="grid gap-4 sm:grid-cols-2">
           <h2 className="sm:col-span-2 text-xl">Your details</h2>
+          <ProfilePhotoField name={account.name} value={photo} onChange={setPhoto} />
           <Field label="Full name" required error={errors.field('name')}><Input autoComplete="name" value={account.name} onChange={(e) => setAccount({ ...account, name: e.target.value })} /></Field>
           <Field label="Mobile number" required error={errors.field('phone')}><Input inputMode="numeric" autoComplete="tel-national" maxLength={10} value={account.phone} onChange={(e) => setAccount({ ...account, phone: e.target.value.replace(/\D/g, '') })} /></Field>
           <Field label="Email" required error={errors.field('email')} className="sm:col-span-2"><Input type="email" autoComplete="email" value={account.email} onChange={(e) => setAccount({ ...account, email: e.target.value })} /></Field>

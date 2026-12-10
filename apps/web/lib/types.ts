@@ -15,7 +15,7 @@ export type Category = { id: string; name: string; slug: string; description: st
 
 export type Membership = { id: string; name: string; status: string; role: string; slug?: string };
 export type User = {
-  id: string; name: string; email: string; phone: string | null; emailVerifiedAt: string | null; createdAt: string; marketingOptIn: boolean;
+  id: string; name: string; email: string; phone: string | null; avatarUrl: string | null; emailVerifiedAt: string | null; createdAt: string; marketingOptIn: boolean;
   staffRole: string | null; staffRoleLabel: string | null; mfaRequired?: boolean; roles: string[]; organizations: Membership[]; stores: Membership[];
   activeOrganizationId: string | null; activeStoreId: string | null;
 };

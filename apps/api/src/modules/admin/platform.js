@@ -180,6 +180,11 @@ export function registerAdminPlatform(app, { prisma, storage, mailer }) {
         for (const r of reviews) await tx.review.update({ where: { id: r.id }, data: { images: r.images.filter((u) => u !== asset.url) } });
         await notify(tx, asset.uploadedBy, { title: 'A photo in your review was removed', body: why, link: '/account/reviews' });
       }
+      // A removed profile photo goes back to the person's initials; they are told why.
+      if (asset.ownerType === 'AVATAR') {
+        await tx.user.updateMany({ where: { id: asset.uploadedBy, avatarUrl: asset.url }, data: { avatarUrl: null } });
+        await notify(tx, asset.uploadedBy, { title: 'Your profile photo was removed', body: why, link: '/account/profile' });
+      }
       await tx.mediaAsset.delete({ where: { id } });
       if (asset.storeId) {
         const owners = await tx.sellerMember.findMany({ where: { storeId: asset.storeId, role: 'OWNER' } });

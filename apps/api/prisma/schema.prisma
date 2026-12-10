@@ -231,6 +231,7 @@ enum MediaOwner {
   RFQ
   VERIFICATION
   REVIEW
+  AVATAR
 }
 
 enum CouponKind {
@@ -257,6 +258,8 @@ model User {
   email            String     @unique
   phone            String?    @unique
   name             String
+  /// Optional profile photo: a square WebP from /api/auth/avatar (the media_assets row has ownerType AVATAR).
+  avatarUrl        String?
   passwordHash     String
   status           UserStatus @default(ACTIVE)
   emailVerifiedAt  DateTime?  @db.Timestamptz(3)
