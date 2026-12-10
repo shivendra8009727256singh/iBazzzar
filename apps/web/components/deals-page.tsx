@@ -37,14 +37,23 @@ export function EventHero({ event }: { event: EventBanner }) {
           </div>
         </div>
         {event.products.length > 0 && (
-          <div className="hidden sm:grid grid-cols-3 gap-3">
+          // The same collage as the Deals page banner always had: tilted product tiles with the red deal tag.
+          <div className="relative h-[230px] sm:h-[300px] md:h-[340px] max-lg:hidden sm:max-lg:block">
             {event.products.slice(0, 3).map((p, i) => (
-              <Link key={p.listingId} href={`/products/${p.slug}`} className={cn('relative rounded-3xl bg-white/95 overflow-hidden shadow-[0_30px_60px_-20px_rgba(0,0,0,0.5)] aspect-[3/4] transition hover:-translate-y-1', i === 1 && 'translate-y-6')}>
+              <Link key={p.listingId} href={`/products/${p.slug}`} aria-label={p.name}
+                className={cn('absolute rounded-[28px] bg-white/95 shadow-[0_30px_60px_-20px_rgba(0,0,0,0.5)] overflow-hidden transition duration-500 hover:-translate-y-2 hover:rotate-0',
+                  i === 0 && 'left-[22%] top-[6%] w-[44%] aspect-square z-20 -rotate-3',
+                  i === 1 && 'left-0 top-[34%] w-[34%] aspect-square z-10 rotate-[-9deg]',
+                  i === 2 && 'right-0 top-[30%] w-[34%] aspect-square z-10 rotate-[8deg]')}>
                 <span className={cn('absolute inset-0', TILE_BG[i % TILE_BG.length])} />
-                <Image src={p.image} alt={p.name} fill sizes="200px" className="object-contain p-5" unoptimized={unopt(p.image)} />
-                <span className="absolute bottom-0 inset-x-0 bg-white/95 px-3 py-2 text-[12px] font-bold text-ink"><span className="block truncate font-medium">{p.name}</span>{formatMoney(p.pricePaise)} <span className="text-muted font-normal line-through">{formatMoney(p.listPricePaise ?? p.mrpPaise)}</span></span>
+                <Image src={p.image} alt="" fill sizes="240px" className="object-contain p-6" unoptimized={unopt(p.image)} />
+                <span className="absolute top-3 left-3 rounded-full bg-danger text-white text-[11px] font-bold px-2 py-0.5">DEAL · {pct(p.promotion?.discountBps ?? event.discountBps)}% OFF</span>
+                <span className="absolute bottom-0 inset-x-0 bg-white/95 px-3 py-2 text-[12px] font-bold text-ink truncate">{formatMoney(p.pricePaise)} <span className="text-muted font-normal line-through">{formatMoney(p.listPricePaise ?? p.mrpPaise)}</span></span>
               </Link>
             ))}
+            <span className="absolute right-[6%] top-0 z-30 size-24 md:size-28 rounded-full bg-[#ffd98a] text-[#7a1a10] grid place-items-center text-center font-display leading-none rotate-12 shadow-lift">
+              <span><span className="block text-[12px] font-sans font-bold tracking-wider">SALE</span><span className="text-[34px] md:text-[40px]">{pct(event.discountBps)}%</span><span className="block text-[12px] font-sans font-bold">OFF</span></span>
+            </span>
           </div>
         )}
       </div>
