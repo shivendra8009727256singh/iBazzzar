@@ -143,27 +143,27 @@ export default function SellerTeamPage() {
           </section>
 
           <section className="card">
-            <div className="table-wrap border-0">
-              <table className="table">
-                <thead><tr><th>Person</th><th>Role</th><th>Joined</th><th aria-label="Actions" /></tr></thead>
-                <tbody>
-                  {team.data.staff.map((m) => (
-                    <tr key={m.id}>
-                      <td><span className="flex items-center gap-3"><Avatar name={m.name} url={m.avatarUrl} className="size-9 bg-emerald text-gold-light text-xs" /><span><strong className="block">{m.name}</strong><span className="text-xs text-muted">{m.email}</span></span></span></td>
-                      <td>{m.role === 'OWNER' ? <Badge tone="gold">Owner</Badge> : (
-                        <Select aria-label={`Role for ${m.name}`} className="min-h-[36px] py-1 w-auto" value={m.roleId ?? ''}
-                          onChange={async (e) => { try { await patch(`/seller/staff/${m.id}`, { roleId: e.target.value }); toast.success(`${m.name}’s role changed`); refresh(); } catch (err) { toast.error((err as Error).message); } }}>
-                          {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                        </Select>
-                      )}</td>
-                      <td className="text-sm text-muted">{formatDate(m.since)}</td>
-                      <td className="text-right">{m.role === 'STAFF' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} body="They lose access to this store at once. Their own IBazzzar account stays." confirmLabel="Remove" onConfirm={async () => { await del(`/seller/staff/${m.id}`); toast.success(`${m.name} removed`); refresh(); }}>Remove</ConfirmButton>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!staffCount && <p className="px-5 pb-5 text-sm text-muted flex items-center gap-2"><Users size={16} />Just you so far. Invite someone above to share the work.</p>}
+            {/* One row per person; on a phone the role and Remove wrap under the name instead of overflowing. */}
+            <ul className="divide-y divide-line">
+              {team.data.staff.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
+                  <span className="flex items-center gap-3 min-w-0 flex-1 basis-60">
+                    <Avatar name={m.name} url={m.avatarUrl} className="size-10 bg-emerald text-gold-light text-xs" />
+                    <span className="min-w-0"><strong className="block truncate">{m.name}</strong><span className="block text-xs text-muted truncate">{m.email} · joined {formatDate(m.since)}</span></span>
+                  </span>
+                  <span className="flex items-center gap-2 flex-wrap">
+                    {m.role === 'OWNER' ? <Badge tone="gold">Owner</Badge> : (
+                      <Select aria-label={`Role for ${m.name}`} className="min-h-[40px] py-1 w-auto max-w-[220px]" value={m.roleId ?? ''}
+                        onChange={async (e) => { try { await patch(`/seller/staff/${m.id}`, { roleId: e.target.value }); toast.success(`${m.name}’s role changed`); refresh(); } catch (err) { toast.error((err as Error).message); } }}>
+                        {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                      </Select>
+                    )}
+                    {m.role === 'STAFF' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} body="They lose access to this store at once. Their own IBazzzar account stays." confirmLabel="Remove" onConfirm={async () => { await del(`/seller/staff/${m.id}`); toast.success(`${m.name} removed`); refresh(); }}>Remove</ConfirmButton>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!staffCount && <p className="px-5 pb-5 pt-1 text-sm text-muted flex items-center gap-2"><Users size={16} />Just you so far. Invite someone above to share the work.</p>}
           </section>
         </div>
       ) : (

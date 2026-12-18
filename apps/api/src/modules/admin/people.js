@@ -345,7 +345,7 @@ export function registerAdminPeople(app, { prisma }) {
   app.get('/api/admin/sellers/:id', requireStaff('users.view'), async (req, res) => {
     const id = uuid.parse(req.params.id);
     const finance = req.can('finance.view');
-    const s = await prisma.sellerStore.findUnique({ where: { id }, include: { primaryCategory: true, payoutAccount: true, verifications: true, members: { include: { user: { select: { id: true, name: true, email: true } } } }, warehouses: true } });
+    const s = await prisma.sellerStore.findUnique({ where: { id }, include: { primaryCategory: true, payoutAccount: true, verifications: true, members: { include: { user: { select: { id: true, name: true, email: true } }, storeRole: { select: { name: true } } } }, warehouses: true } });
     if (!s) throw new DomainError('Seller not found', 404);
     const [parcelStats, returns, shipTimes, rating, listingStats, recent, sums, payouts, activity] = await Promise.all([
       prisma.sellerOrder.groupBy({ by: ['status'], where: { storeId: id, order: { status: { not: 'AWAITING_PAYMENT' } } }, _count: { _all: true }, _sum: { totalPaise: true } }),
@@ -364,7 +364,7 @@ export function registerAdminPeople(app, { prisma }) {
     const { members, payoutAccount, primaryCategory, ...store } = s;
     res.json({
       seller: { ...store, primaryCategory: primaryCategory?.name ?? null, payoutAccount: payoutAccount ? { accountHolder: payoutAccount.accountHolder, accountLast4: payoutAccount.accountLast4, ifsc: payoutAccount.ifsc, bankName: payoutAccount.bankName, verified: payoutAccount.verified } : null },
-      team: members.map((x) => ({ ...x.user, role: x.role })),
+      team: members.map((x) => ({ ...x.user, role: x.role === 'OWNER' ? 'OWNER' : x.storeRole?.name ?? x.role })),
       performance: {
         parcels, delivered: count('DELIVERED'), cancelled: count('CANCELLED'), cancelRate: parcels ? count('CANCELLED') / parcels : 0,
         returns, returnRate: count('DELIVERED') ? returns / count('DELIVERED') : 0, avgHoursToShip: shipTimes[0]?.hours ?? null,

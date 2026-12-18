@@ -140,7 +140,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       if (action === 'pack') await orders.markPacked(tx, so.id, { actorId: req.user.id });
       if (action === 'ship') await orders.ship(tx, so.id, { actorId: req.user.id, booking });
       if (action === 'cancel') await orders.sellerCancel(tx, so.id, { actorId: req.user.id, reason: why });
-      await notifyStoreOwners(tx, so.storeId, { title: `IBazzzar ${action === 'cancel' ? 'cancelled' : action === 'ship' ? 'shipped' : 'packed'} a parcel for you`, body: why, link: '/seller/orders' });
+      await notifyStoreOwners(tx, so.storeId, { title: `IBazzzar ${action === 'cancel' ? 'cancelled' : action === 'ship' ? 'shipped' : 'packed'} a parcel for you`, body: why, link: '/seller/orders' }, { permission: 'orders.view' });
       await audit(tx, { actorId: req.user.id, action: `order.parcel-${action}.by-staff`, entityType: 'seller_order', entityId: so.id, metadata: { reason: why, orderId } });
     });
     res.json({ ok: true });
@@ -159,7 +159,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       const before = order.shippingAddress;
       await tx.order.update({ where: { id }, data: { shippingAddress: { ...before, ...address } } });
       await tx.orderStatusHistory.create({ data: { orderId: id, status: 'ADDRESS_CHANGED', note: why, actorId: req.user.id } });
-      for (const so of order.sellerOrders) await notifyStoreOwners(tx, so.storeId, { title: 'Delivery address changed', body: `Order ${order.number}: please ship to the updated address.`, link: '/seller/orders' });
+      for (const so of order.sellerOrders) await notifyStoreOwners(tx, so.storeId, { title: 'Delivery address changed', body: `Order ${order.number}: please ship to the updated address.`, link: '/seller/orders' }, { permission: 'orders.view' });
       await notify(tx, order.userId, { title: 'Delivery address updated', body: `We updated the address for order ${order.number}.`, link: `/account/orders/${id}` });
       await audit(tx, { actorId: req.user.id, action: 'order.address-changed', entityType: 'order', entityId: id, metadata: { reason: why, before, after: address } });
     });
@@ -338,7 +338,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       if (body.amountPaise > payable) throw new DomainError(`This is more than the seller’s payable balance of ${money(payable)}`, 409);
       const payout = await tx.payoutRecord.create({ data: { storeId: body.storeId, amountPaise: body.amountPaise, providerRef: body.providerRef, recordedBy: req.user.id } });
       await tx.settlementEntry.create({ data: { storeId: body.storeId, payoutId: payout.id, kind: 'PAYOUT', amountPaise: -body.amountPaise, status: 'PAID_OUT', note: `Payout ${body.providerRef}` } });
-      await notifyStoreOwners(tx, body.storeId, { title: 'Payout sent', body: `${money(body.amountPaise)} was paid to your bank account ending ${store.payoutAccount.accountLast4} (ref ${body.providerRef}).`, link: '/seller/payments' });
+      await notifyStoreOwners(tx, body.storeId, { title: 'Payout sent', body: `${money(body.amountPaise)} was paid to your bank account ending ${store.payoutAccount.accountLast4} (ref ${body.providerRef}).`, link: '/seller/payments' }, { permission: 'finance.view' });
       await audit(tx, { actorId: req.user.id, action: 'payout.recorded', entityType: 'store', entityId: body.storeId, metadata: { amountPaise: body.amountPaise, providerRef: body.providerRef } });
       return payout;
     });

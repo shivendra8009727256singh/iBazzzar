@@ -54,7 +54,7 @@ export async function createRfq(tx, { member, user, input }) {
     await tx.rfqAttachment.create({ data: { rfqId: rfq.id, mediaAssetId: id, name: asset.originalName ?? 'Attachment' } });
   }
   for (const s of stores) {
-    await notifyStoreOwners(tx, s.id, { title: 'New quotation request', body: `${member.organization.tradeName || member.organization.legalName} requested a quote: ${input.title}.`, link: '/seller/rfqs' });
+    await notifyStoreOwners(tx, s.id, { title: 'New quotation request', body: `${member.organization.tradeName || member.organization.legalName} requested a quote: ${input.title}.`, link: '/seller/rfqs' }, { permission: 'b2b.view' });
   }
   await audit(tx, { actorId: user.id, action: 'rfq.created', entityType: 'rfq', entityId: rfq.id, metadata: { sellers: stores.length } });
   return rfq;
@@ -102,7 +102,7 @@ export async function postMessage(tx, { rfqId, storeId, author, side, body }) {
   const request = await tx.quotationRequest.findUnique({ where: { rfqId_storeId: { rfqId, storeId } }, include: { rfq: true } });
   if (!request) throw new DomainError('Conversation not found', 404);
   const message = await tx.rfqMessage.create({ data: { rfqId, storeId, authorId: author.id, authorSide: side, body } });
-  if (side === 'BUYER') await notifyStoreOwners(tx, storeId, { title: 'Buyer replied', body: request.rfq.title, link: '/seller/rfqs' });
+  if (side === 'BUYER') await notifyStoreOwners(tx, storeId, { title: 'Buyer replied', body: request.rfq.title, link: '/seller/rfqs' }, { permission: 'b2b.view' });
   else await notify(tx, request.rfq.userId, { title: 'Seller replied', body: request.rfq.title, link: `/business/rfqs/${rfqId}` });
   return message;
 }
@@ -152,7 +152,7 @@ export async function acceptQuote(tx, { member, user, quotationId }) {
   await tx.quotation.updateMany({ where: { request: { rfqId: q.request.rfqId }, id: { not: q.id }, status: 'OPEN' }, data: { status: 'REJECTED' } });
   await tx.rfq.update({ where: { id: q.request.rfqId }, data: { status: 'ACCEPTED' } });
   await audit(tx, { actorId: user.id, action: 'quote.accepted', entityType: 'quotation', entityId: q.id, metadata: { po: number, auto } });
-  if (auto) await notifyStoreOwners(tx, q.storeId, { title: 'Purchase order received', body: `${number} awaits your confirmation.`, link: '/seller/purchase-orders' });
+  if (auto) await notifyStoreOwners(tx, q.storeId, { title: 'Purchase order received', body: `${number} awaits your confirmation.`, link: '/seller/purchase-orders' }, { permission: 'b2b.view' });
   else await notifyOrgApprovers(tx, org.id, { title: 'Purchase order needs approval', body: `${number} for ${money(total)} is waiting for approval.`, link: '/business/purchase-orders' }, { except: user.id });
   return po;
 }
@@ -161,7 +161,7 @@ export async function rejectQuote(tx, { member, user, quotationId, reason }) {
   const q = await lockQuotation(tx, quotationId, member.organizationId);
   if (q.status !== 'OPEN') throw new DomainError('This quotation is no longer open', 409);
   await tx.quotation.update({ where: { id: q.id }, data: { status: 'REJECTED' } });
-  await notifyStoreOwners(tx, q.storeId, { title: 'Quotation declined', body: reason ? `The buyer declined: ${reason}` : 'The buyer declined your quotation. You can send a revision.', link: '/seller/rfqs' });
+  await notifyStoreOwners(tx, q.storeId, { title: 'Quotation declined', body: reason ? `The buyer declined: ${reason}` : 'The buyer declined your quotation. You can send a revision.', link: '/seller/rfqs' }, { permission: 'b2b.view' });
   await audit(tx, { actorId: user.id, action: 'quote.rejected', entityType: 'quotation', entityId: q.id, metadata: { reason } });
 }
 
@@ -181,7 +181,7 @@ export async function decidePurchaseOrder(tx, { member, user, poId, decision, no
   const updated = await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: decision, ...(decision === 'APPROVED' ? { approvedBy: user.id } : {}) } });
   await tx.purchaseOrderHistory.create({ data: { purchaseOrderId: po.id, status: decision, actorId: user.id, note: note ?? null } });
   await tx.businessApprovalRequest.updateMany({ where: { purchaseOrderId: po.id, decidedBy: null }, data: { decidedBy: user.id, decision, note: note ?? null, decidedAt: new Date() } });
-  if (decision === 'APPROVED') await notifyStoreOwners(tx, po.storeId, { title: 'Purchase order received', body: `${po.number} awaits your confirmation.`, link: '/seller/purchase-orders' });
+  if (decision === 'APPROVED') await notifyStoreOwners(tx, po.storeId, { title: 'Purchase order received', body: `${po.number} awaits your confirmation.`, link: '/seller/purchase-orders' }, { permission: 'b2b.view' });
   await notify(tx, po.requestedBy, { title: `Purchase order ${decision.toLowerCase()}`, body: `${po.number} was ${decision.toLowerCase()}${note ? `: ${note}` : '.'}`, link: '/business/purchase-orders' });
   await audit(tx, { actorId: user.id, action: `purchase-order.${decision.toLowerCase()}`, entityType: 'purchase_order', entityId: po.id, metadata: { note } });
   return updated;

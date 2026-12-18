@@ -54,6 +54,8 @@ export function roleView(r) {
 
 /** Throws when another role in the store already uses this name (names are compared without case or outer spaces). */
 export async function assertNameFree(tx, storeId, name, exceptId = null) {
+  // "Owner" is how the team list shows the owner; a role with that name would mislead.
+  if (/^owner$/i.test(name.trim())) throw new DomainError('“Owner” is reserved for the store owner. Choose another name.', 400, { name: 'Choose a different name' });
   const clash = await tx.storeRole.findFirst({ where: { storeId, name: { equals: name.trim(), mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
   if (clash) throw new DomainError(`There is already a role called “${clash.name}”`, 409, { name: 'Choose a different name' });
 }

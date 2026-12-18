@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createContext } from './setup/context.js';
 import { storeRoleDefaults, storeRoleKeys } from '../packages/shared/src/index.js';
+import { notifyStoreOwners } from '../apps/api/src/lib/audit.js';
 
 let ctx;
 let owner; // store owner
@@ -144,6 +145,7 @@ describe('custom roles', () => {
     expect((await owner.agent.post('/api/seller/roles').send({ name: 'Manager', permissions: ['reviews.view'] })).status).toBe(409);
     expect((await owner.agent.post('/api/seller/roles').send({ name: 'Nothing', permissions: [] })).status).toBe(400);
     expect((await owner.agent.post('/api/seller/roles').send({ name: 'Bad', permissions: ['payouts.manage'] })).status).toBe(400);
+    expect((await owner.agent.post('/api/seller/roles').send({ name: 'owner', permissions: ['orders.view'] })).status).toBe(400);
   });
 
   it('a custom role in use can’t be deleted; once free it can; built-in roles never can', async () => {
@@ -166,6 +168,18 @@ describe('custom roles', () => {
     // The invited person sees the role's name.
     await ctx.prisma.user.update({ where: { id: p.user.id }, data: { emailVerifiedAt: new Date() } });
     expect((await p.agent.get('/api/account/invitations')).body.invitations[0].role).toBe('Trainee');
+  });
+});
+
+describe('notices reach the people who do the work', () => {
+  it('a store notice goes to the owner and to members whose role handles it, not to everyone', async () => {
+    const packer = await teamMember(roles.ORDERS.id);
+    const cataloguer = await teamMember(roles.CATALOGUE.id);
+    const count = (p) => ctx.prisma.notification.count({ where: { userId: p.user.id, title: 'New order to fulfil' } });
+    const before = await Promise.all([owner, packer, cataloguer].map(count));
+    await notifyStoreOwners(ctx.prisma, storeId, { title: 'New order to fulfil', body: 'Order X', link: '/seller/orders' }, { permission: 'orders.view' });
+    const after = await Promise.all([owner, packer, cataloguer].map(count));
+    expect(after.map((n, i) => n - before[i])).toEqual([1, 1, 0]);
   });
 });
 

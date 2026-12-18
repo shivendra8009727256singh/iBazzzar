@@ -11,18 +11,22 @@ export function notify(db, userId, { title, body, link = null }) {
 }
 
 /**
- * Notifies every owner of a seller store. IBazzzar's own store has no seller owners: its notices go to the staff who run
- * it (the store.manage capability), linking into the console instead of the seller hub.
+ * Notifies every owner of a seller store and, when `permission` is given, the team members whose role includes it (a new
+ * order reaches the packers, a quotation request the people who answer buyers). IBazzzar's own store has no seller
+ * owners: its notices go to the staff who run it (the store.manage capability), linking into the console instead.
  */
-export async function notifyStoreOwners(db, storeId, message) {
+export async function notifyStoreOwners(db, storeId, message, { permission } = {}) {
   const store = await db.sellerStore.findUnique({ where: { id: storeId }, select: { platformStore: true } });
   if (store?.platformStore) {
     const link = message.link?.startsWith('/seller') ? '/admin/store' + message.link.slice('/seller'.length) : message.link;
     for (const userId of await staffWith(db, 'store.manage')) await notify(db, userId, { ...message, link });
     return;
   }
-  const owners = await db.sellerMember.findMany({ where: { storeId, role: 'OWNER' }, select: { userId: true } });
-  for (const { userId } of owners) await notify(db, userId, message);
+  const members = await db.sellerMember.findMany({
+    where: { storeId, OR: [{ role: 'OWNER' }, ...(permission ? [{ storeRole: { permissions: { has: permission } } }] : [])] },
+    select: { userId: true },
+  });
+  for (const { userId } of members) await notify(db, userId, message);
 }
 
 /** Notifies owners and approvers of a business account. */

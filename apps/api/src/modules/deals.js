@@ -306,7 +306,7 @@ export function registerDeals(app, ctx) {
       await audit(tx, { actorId: req.user.id, action: 'promotion.updated', entityType: 'promotion', entityId: id, metadata: input });
       if (joined && (input.endsAt || input.active === false)) {
         for (const storeId of new Set(p.items.map((i) => i.listing.storeId))) {
-          await notifyStoreOwners(tx, storeId, { title: `“${p.name}” changed`, body: input.active === false ? 'IBazzzar paused this sale for now. Your products are back to their normal price.' : `The sale now ends ${when(input.endsAt)}.`, link: '/seller/deals' });
+          await notifyStoreOwners(tx, storeId, { title: `“${p.name}” changed`, body: input.active === false ? 'IBazzzar paused this sale for now. Your products are back to their normal price.' : `The sale now ends ${when(input.endsAt)}.`, link: '/seller/deals' }, { permission: 'deals.manage' });
         }
       }
     });
@@ -323,7 +323,7 @@ export function registerDeals(app, ctx) {
       if (['ENDED', 'STOPPED'].includes(dealState(p))) throw new DomainError('This deal is already over', 409);
       await tx.promotion.update({ where: { id }, data: { stoppedAt: new Date(), stoppedBy: req.user.id, stopReason: why, pinned: false } });
       const stores = p.kind === 'SELLER' ? [p.storeId] : [...new Set(p.items.map((i) => i.listing.storeId))];
-      for (const storeId of stores) await notifyStoreOwners(tx, storeId, { title: `IBazzzar stopped “${p.name}”`, body: why, link: '/seller/deals' });
+      for (const storeId of stores) await notifyStoreOwners(tx, storeId, { title: `IBazzzar stopped “${p.name}”`, body: why, link: '/seller/deals' }, { permission: 'deals.manage' });
       await audit(tx, { actorId: req.user.id, action: 'promotion.stopped', entityType: 'promotion', entityId: id, metadata: { reason: why } });
     });
     res.json({ ok: true });
@@ -348,7 +348,7 @@ export function registerDeals(app, ctx) {
       const name = item.listing.variant.product.name;
       await notifyStoreOwners(tx, item.listing.storeId, input.decision === 'APPROVED'
         ? { title: `${name} is in “${p.name}”`, body: `${p.discountBps / 100}% off from ${when(p.startsAt)} to ${when(p.endsAt)}: ${split(p.platformShareBps)}.`, link: '/seller/deals' }
-        : { title: `${name} wasn’t added to “${p.name}”`, body: input.note, link: '/seller/deals' });
+        : { title: `${name} wasn’t added to “${p.name}”`, body: input.note, link: '/seller/deals' }, { permission: 'deals.manage' });
       await audit(tx, { actorId: req.user.id, action: `promotion.item-${input.decision.toLowerCase()}`, entityType: 'promotion', entityId: id, metadata: { listingId, note: input.note ?? null } });
     });
     res.json({ ok: true });

@@ -65,7 +65,7 @@ export function registerAdminCatalog(app, { prisma, storage }) {
       const pendingListings = p.variants.flatMap((v) => v.listings).filter((l) => ['PENDING', 'CHANGES_REQUESTED'].includes(l.status));
       await tx.sellerListing.updateMany({ where: { id: { in: pendingListings.map((l) => l.id) } }, data: { status: decision, moderationNote: note ?? null } });
       for (const storeId of new Set(pendingListings.map((l) => l.storeId))) {
-        await notifyStoreOwners(tx, storeId, { title: decision === 'APPROVED' ? 'Product approved' : decision === 'REJECTED' ? 'Product rejected' : 'Changes requested', body: `${p.name}${note ? `: ${note}` : ' is now live.'}`, link: '/seller/products' });
+        await notifyStoreOwners(tx, storeId, { title: decision === 'APPROVED' ? 'Product approved' : decision === 'REJECTED' ? 'Product rejected' : 'Changes requested', body: `${p.name}${note ? `: ${note}` : ' is now live.'}`, link: '/seller/products' }, { permission: 'products.manage' });
       }
     } else {
       const l = await tx.sellerListing.findUnique({ where: { id }, include: { variant: { include: { product: true } } } });
@@ -73,7 +73,7 @@ export function registerAdminCatalog(app, { prisma, storage }) {
       if (!DECIDABLE.includes(l.status)) throw new DomainError('This offer was already decided', 409);
       if (decision === 'APPROVED' && l.variant.product.status !== 'APPROVED') throw new DomainError('Approve the product first; its offers go live with it', 409);
       await tx.sellerListing.update({ where: { id }, data: { status: decision, moderationNote: note ?? null } });
-      await notifyStoreOwners(tx, l.storeId, { title: decision === 'APPROVED' ? 'Offer approved' : 'Offer needs attention', body: `${l.variant.product.name} (${l.variant.label})${note ? `: ${note}` : ' is now live.'}`, link: '/seller/products' });
+      await notifyStoreOwners(tx, l.storeId, { title: decision === 'APPROVED' ? 'Offer approved' : 'Offer needs attention', body: `${l.variant.product.name} (${l.variant.label})${note ? `: ${note}` : ' is now live.'}`, link: '/seller/products' }, { permission: 'products.manage' });
     }
     await audit(tx, { actorId: req.user.id, action: `moderation.${kind}.${decision.toLowerCase()}`, entityType: kind, entityId: id, metadata: { note } });
   }
@@ -263,7 +263,7 @@ export function registerAdminCatalog(app, { prisma, storage }) {
       const { reason: why, ...data } = input;
       await tx.sellerListing.update({ where: { id }, data });
       if (data.pricePaise !== undefined) await tx.priceTier.deleteMany({ where: { listingId: id, pricePaise: { gt: price } } });
-      await notifyStoreOwners(tx, l.storeId, { title: 'IBazzzar updated your listing', body: `${l.variant.product.name} (${l.variant.label}): ${why}`, link: '/seller/products' });
+      await notifyStoreOwners(tx, l.storeId, { title: 'IBazzzar updated your listing', body: `${l.variant.product.name} (${l.variant.label}): ${why}`, link: '/seller/products' }, { permission: 'products.manage' });
       await audit(tx, { actorId: req.user.id, action: 'listing.admin-edited', entityType: 'listing', entityId: id, metadata: input });
     });
     res.json({ ok: true });
@@ -276,7 +276,7 @@ export function registerAdminCatalog(app, { prisma, storage }) {
       const l = await tx.sellerListing.findUnique({ where: { id } });
       if (!l) throw new DomainError('Listing not found', 404);
       const r = await inventory.adjust(tx, id, input.delta, 'CORRECTION', req.user.id, `Admin: ${input.reason}`);
-      await notifyStoreOwners(tx, l.storeId, { title: 'Stock corrected by IBazzzar', body: `SKU ${l.sku}: ${input.delta > 0 ? '+' : ''}${input.delta} (${input.reason})`, link: '/seller/products' });
+      await notifyStoreOwners(tx, l.storeId, { title: 'Stock corrected by IBazzzar', body: `SKU ${l.sku}: ${input.delta > 0 ? '+' : ''}${input.delta} (${input.reason})`, link: '/seller/products' }, { permission: 'stock.manage' });
       await audit(tx, { actorId: req.user.id, action: 'listing.stock-corrected', entityType: 'listing', entityId: id, metadata: input });
       return r;
     });

@@ -159,7 +159,7 @@ async function announceConfirmed(tx, order) {
   });
   const sellerOrders = await tx.sellerOrder.findMany({ where: { orderId: order.id }, select: { storeId: true } });
   for (const so of sellerOrders) {
-    await notifyStoreOwners(tx, so.storeId, { title: 'New order to fulfil', body: `Order ${order.number} is ready for packing.`, link: '/seller/orders' });
+    await notifyStoreOwners(tx, so.storeId, { title: 'New order to fulfil', body: `Order ${order.number} is ready for packing.`, link: '/seller/orders' }, { permission: 'orders.view' });
   }
 }
 
@@ -223,7 +223,7 @@ export async function cancelCodBeforeShipping(tx, orderId, { ownerId }) {
   await tx.sellerOrder.updateMany({ where: { orderId }, data: { status: 'CANCELLED' } });
   const updated = await tx.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
   await history(tx, orderId, 'CANCELLED', { note: 'Cancelled by customer before shipping', actorId: ownerId });
-  for (const so of order.sellerOrders) await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled', body: `The customer cancelled order ${order.number} before shipping.`, link: '/seller/orders' });
+  for (const so of order.sellerOrders) await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled', body: `The customer cancelled order ${order.number} before shipping.`, link: '/seller/orders' }, { permission: 'orders.view' });
   await audit(tx, { actorId: ownerId, action: 'order.cancelled', entityType: 'order', entityId: orderId, metadata: { cod: true } });
   return updated;
 }
@@ -402,7 +402,7 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
     await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'CANCELLED' } });
     await history(tx, orderId, 'CANCELLED', { sellerOrderId: so.id, note: why, actorId: ownerId });
     if (isPaidOnline(order)) await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + extra, reason: withFee(why, extra), returnId: null });
-    await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled by the customer', body: `Order ${order.number} was cancelled before dispatch. Don’t ship it.`, link: '/seller/orders' });
+    await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled by the customer', body: `Order ${order.number} was cancelled before dispatch. Don’t ship it.`, link: '/seller/orders' }, { permission: 'orders.view' });
   }
   await syncOrderStatus(tx, orderId, ownerId);
   const redemption = await tx.couponRedemption.findUnique({ where: { orderId } });
@@ -549,7 +549,7 @@ export async function requestReturn(tx, { user, orderId, sellerOrderId, items, r
   const ret = await tx.returnRequest.create({
     data: { orderId: order.id, sellerOrderId: so.id, userId: user.id, reason, refundPaise, items: { create: lines.map(({ item, quantity }) => ({ orderItemId: item.id, quantity })) } },
   });
-  await notifyStoreOwners(tx, so.storeId, { title: 'Return requested', body: `A customer asked to return items from order ${order.number}.`, link: '/seller/returns' });
+  await notifyStoreOwners(tx, so.storeId, { title: 'Return requested', body: `A customer asked to return items from order ${order.number}.`, link: '/seller/returns' }, { permission: 'returns.manage' });
   await audit(tx, { actorId: user.id, action: 'return.requested', entityType: 'return', entityId: ret.id, metadata: { refundPaise } });
   return ret;
 }

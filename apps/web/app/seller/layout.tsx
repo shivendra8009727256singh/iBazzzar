@@ -43,7 +43,9 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
   // Team members see only the pages their role allows, so no menu item leads to a refusal.
   const allowed = (needs?: string) => !needs || activeStore?.role === 'OWNER' || (needs !== 'owner' && (activeStore?.permissions ?? []).includes(needs));
   const nav = NAV.filter((n) => allowed(n.needs));
-  const current = NAV.filter((n) => (n.exact ? pathname === n.href : pathname.startsWith(n.href))).at(-1);
+  const section = NAV.filter((n) => (n.exact ? pathname === n.href : pathname.startsWith(n.href))).at(-1);
+  // Adding or editing a product is more than seeing the list.
+  const current = /^\/seller\/products\/(new|[^/]+\/edit)/.test(pathname) ? { needs: 'products.manage' } : section;
   if (pathname === '/seller/register') return <>{children}</>;
   return (
     <WorkspaceShell title="Seller hub" nav={nav} header={<StoreSwitcher />}
