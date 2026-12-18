@@ -127,13 +127,13 @@ export default function TeamPage() {
           <section className="card card-pad grid gap-4 max-w-2xl">
             <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Invite a colleague</h2>
             {errors.message && <Alert>{errors.message}</Alert>}
-            <p className="text-sm text-muted">We email them an invitation. They join only after they accept it from their IBazzzar account (they can create one with this email). Invitations expire after 14 days.</p>
+            <p className="text-sm text-muted">We email them a join link that works for 7 days. They join only when they open it and say yes: someone new creates their account from the link in one step; someone with an account signs in.</p>
             <div className="grid gap-3 sm:grid-cols-[1fr_160px_auto] items-end">
               <Field label="Their email" error={errors.field('email')}><Input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></Field>
               <Field label="Role"><Select value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}><option value="BUYER">Buyer</option><option value="APPROVER">Approver</option></Select></Field>
               <Button loading={busy === 'add'} onClick={add} disabled={!invite.email.includes('@')}>Send invitation</Button>
             </div>
-            <PendingInvites invites={pending?.invitations} revokePath={(id) => `/business/invitations/${id}`} onChange={refetchInvites} />
+            <PendingInvites invites={pending?.invitations} revokePath={(id) => `/business/invitations/${id}`} resendPath={(id) => `/business/invitations/${id}/resend`} onChange={refetchInvites} />
           </section>
         )}
         {!owner && (

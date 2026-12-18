@@ -332,3 +332,17 @@ Store staff used to be one kind of "staff" who could do almost everything. Now e
 - **Notices reach the people who do the work**: store notices go to the owner and to members whose role handles them (a new order or cancellation → orders; a return → returns; quotation requests and purchase orders → business buyers; product reviews by IBazzzar → products; stock corrections → stock; deal changes → deals; payouts → money).
 - Review fixes (same day): adding or editing a product needs the "edit products" permission (not just seeing them); the admin console's seller page shows each member's role name; a custom role can't be called "Owner"; on a phone the team list shows one card per person.
 - Tests: `tests/store-roles.test.js` (14), `tests/e2e/store-role-pages.spec.js` (each of the five roles opens all 12 Seller hub pages: the menu lists exactly its pages, they work, and none asks for something the role may not do), the role matrix now checks every store route against a role holding only some permissions, `tests/e2e/store-team.spec.js` (invite with a role → limited menu → widen a role → custom role → move the member).
+
+## Join a team from the emailed link (team feature, phase 2) — 2026-12-18
+Joining a store team or a business account used to take five steps (sign up as a shopper, confirm the email, find the invitation, accept). Now the invitation email has a **join link** and it takes one.
+
+- **The link** (`/join/<token>`): a secret 64-character token; only its sha256 is stored. It works for **7 days** (was 14), **once**, and **only for the invited email**. Sending it again ("Send again" on the team page, or inviting the same address again) makes a new link and the old one stops working; at most once a minute and 10 times in all. Withdrawing, declining or joining ends it. Join pages are never indexed and never pass the link on as a referrer.
+- **The join page** shows the store or company, who invited, the role and what it allows (from the role's permissions), the email it's for and until when it works. Then, depending on who opens it:
+  - **someone new**: name, mobile and password (the email is fixed) → **Create account and join** → signed in and in the Seller hub (or business area) with their role. The email counts as confirmed, because the link reached it;
+  - **an account exists for that email**: **Sign in to join** (password + emailed code) → back on the page → **Join**;
+  - **signed in to a different account**: told whose invitation it is and asked to sign out; nothing joins (a forwarded link doesn't let a stranger in);
+  - **already on the team / used / expired / withdrawn**: a plain explanation;
+  - **Not for me** declines it; the owner is told.
+- The invitation still also waits in the person's account (My account → invitations), as before.
+- API: `GET /api/invitations/:token`, `POST /api/invitations/:token/join` (new account), `POST /api/invitations/:token/accept` (signed in), `POST /api/invitations/:token/decline`, `POST /api/seller/invitations/:id/resend`, `POST /api/business/invitations/:id/resend`. Migration `202612180002_invite_links` (additive: `tokenHash`, `sentAt`, `sends`; applied to the development database).
+- Tests: `tests/invitation-links.test.js` (13: new person, existing account, forwarded link, form checks, resend replaces the link, expiry, withdrawal, decline, business teams), `tests/e2e/join-link.spec.js` (new person joins from the link; existing account signs in and joins; a different account is asked to sign out; Send again replaces the link).

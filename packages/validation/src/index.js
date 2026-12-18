@@ -130,6 +130,12 @@ const accountBase = {
   marketingOptIn: z.boolean().default(false),
 };
 
+/** Creating an account from a team invitation link: the email is the invitation's, so it isn't asked for. */
+export const invitationJoinSchema = z.object({
+  name: accountBase.name, phone: accountBase.phone, password: accountBase.password,
+  acceptTerms: accountBase.acceptTerms, marketingOptIn: accountBase.marketingOptIn,
+});
+
 export const accountRegisterSchema = z.discriminatedUnion('accountType', [
   z.object({ accountType: z.literal('customer'), ...accountBase }),
   z.object({ accountType: z.literal('business'), ...accountBase, business: businessProfileSchema }),

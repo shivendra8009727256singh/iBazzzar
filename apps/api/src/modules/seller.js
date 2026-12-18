@@ -526,6 +526,11 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     });
     res.json({ ok: true, roleId: member.storeRoleId });
   });
+  /** Sends the invitation's join link again (a new link; the old one stops working). */
+  app.post(`${base}/invitations/:id/resend`, sellerOnly, owner, limits.write, async (req, res) => {
+    const inv = await transaction(prisma, (tx) => invitations.resend(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actor: req.user }));
+    res.json({ invitation: invitations.invitationView(inv) });
+  });
   app.delete(`${base}/invitations/:id`, sellerOnly, owner, async (req, res) => {
     await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actorId: req.user.id }));
     res.json({ ok: true });

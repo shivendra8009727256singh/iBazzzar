@@ -227,6 +227,11 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   app.get('/api/business/invitations', requireBusiness('team.manage'), async (req, res) => {
     res.json({ invitations: (await invitations.pendingForTeam(prisma, { organizationId: req.organizationId })).map(invitations.invitationView) });
   });
+  /** Sends the invitation's join link again (a new link; the old one stops working). */
+  app.post('/api/business/invitations/:id/resend', requireBusiness('team.manage'), limits.write, async (req, res) => {
+    const inv = await transaction(prisma, (tx) => invitations.resend(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actor: req.user }));
+    res.json({ invitation: invitations.invitationView(inv) });
+  });
   app.delete('/api/business/invitations/:id', requireBusiness('team.manage'), async (req, res) => {
     await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actorId: req.user.id }));
     res.json({ ok: true });

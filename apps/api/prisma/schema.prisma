@@ -530,6 +530,11 @@ model TeamInvitation {
   role           String
   status         InvitationStatus @default(PENDING)
   invitedBy      String           @db.Uuid
+  /// sha256 of the secret in the emailed join link (/join/<token>). A new link replaces the old one.
+  tokenHash      String?          @unique
+  /// When the latest link was sent, and how many times it has been sent.
+  sentAt         DateTime?        @db.Timestamptz(3)
+  sends          Int              @default(1)
   acceptedBy     String?          @db.Uuid
   expiresAt      DateTime         @db.Timestamptz(3)
   respondedAt    DateTime?        @db.Timestamptz(3)

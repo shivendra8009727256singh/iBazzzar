@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { DomainError, assertStateCode, panFromGstin, isStaffRole } from '../../../../packages/shared/src/index.js';
 import {
   accountRegisterSchema, loginSchema, passwordChangeSchema, passwordResetSchema, contextSchema,
-  businessProfileSchema, sellerProfileSchema,
+  businessProfileSchema, sellerProfileSchema, invitationJoinSchema,
 } from '../../../../packages/validation/src/index.js';
+import * as invitations from '../services/invitations.js';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { hashPassword, verifyPassword, sha256, randomToken, DUMMY_HASH } from '../lib/security.js';
 import { audit } from '../lib/audit.js';
@@ -493,6 +494,39 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     const store = await transaction(prisma, (tx) => createStore(tx, req.user.id, profile));
     await prisma.session.update({ where: { id: req.session.id }, data: { activeStoreId: store.id } });
     res.status(201).json({ store });
+  });
+
+  // ───────────── Team invitation links (/join/<token>) ─────────────
+  // The token in the emailed link is the credential: it identifies one pending invitation for one email address.
+
+  /** What the join page shows. Answers 404 for an unknown or replaced link, without saying more. */
+  app.get('/api/invitations/:token', limits.auth, async (req, res) => {
+    res.json({ invitation: await invitations.linkView(prisma, String(req.params.token), req.user) });
+  });
+
+  /** Joins with the signed-in account (its email must be the invited one). Switches the session to the new team. */
+  app.post('/api/invitations/:token/accept', limits.auth, requireAuth, async (req, res) => {
+    const out = await transaction(prisma, (tx) => invitations.acceptByToken(tx, { token: String(req.params.token), user: req.user }));
+    await prisma.session.update({ where: { id: req.session.id }, data: out.storeId ? { activeStoreId: out.storeId } : { activeOrganizationId: out.organizationId } });
+    res.json({ ok: true, kind: out.kind, user: await me(req.user.id, { ...req.session, ...(out.storeId ? { activeStoreId: out.storeId } : { activeOrganizationId: out.organizationId }) }) });
+  });
+
+  /** Someone new creates their account from the link and joins at once; they are signed in. */
+  app.post('/api/invitations/:token/join', limits.register, async (req, res) => {
+    if (req.user) throw new DomainError('You’re signed in to another account. Sign out first, or join with the account this invitation is for.', 409, { state: 'SIGNED_IN' });
+    const input = invitationJoinSchema.parse(req.body);
+    const passwordHash = await hashPassword(input.password);
+    const out = await transaction(prisma, (tx) => invitations.joinWithNewAccount(tx, { token: String(req.params.token), input, passwordHash, ip: req.ip }));
+    const session = await startSession(req, res, out.user.id, { alert: false });
+    const active = out.storeId ? { activeStoreId: out.storeId } : { activeOrganizationId: out.organizationId };
+    await prisma.session.update({ where: { id: session.id }, data: active });
+    res.status(201).json({ ok: true, kind: out.kind, user: await me(out.user.id, { ...session, ...active }) });
+  });
+
+  /** Turns the invitation down. The owner is told. */
+  app.post('/api/invitations/:token/decline', limits.auth, async (req, res) => {
+    await transaction(prisma, (tx) => invitations.declineByToken(tx, { token: String(req.params.token) }));
+    res.json({ ok: true });
   });
 
   // The staff portal: confirms the signed-in account holds a staff role.

@@ -138,8 +138,8 @@ export default function SellerTeamPage() {
               <Field label="Role"><Select value={chosenRole} onChange={(e) => setInviteRole(e.target.value)}>{roleOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
               <Button loading={busy} disabled={!email.includes('@')} onClick={invite}>Send invitation</Button>
             </div>
-            <p className="hint -mt-1">They get an email and join once they accept. They can create an IBazzzar account with this email if they don’t have one.</p>
-            <PendingInvites invites={team.data.invitations} revokePath={(id) => `/seller/invitations/${id}`} onChange={team.refetch} />
+            <p className="hint -mt-1">They get an email with a join link (it works for 7 days). New to IBazzzar? They create their account from the link and join in one step.</p>
+            <PendingInvites invites={team.data.invitations} revokePath={(id) => `/seller/invitations/${id}`} resendPath={(id) => `/seller/invitations/${id}/resend`} onChange={team.refetch} />
           </section>
 
           <section className="card">

@@ -7,7 +7,7 @@ import { formatDate } from '@/lib/format';
 import { Alert, Badge, Button, ConfirmButton } from './ui';
 
 type MyInvitation = { id: string; kind: 'business' | 'store'; team: string; role: string; invitedBy: string; expiresAt: string };
-export type PendingInvite = { id: string; email: string; role: string; sentAt: string; expiresAt: string };
+export type PendingInvite = { id: string; email: string; role: string; sentAt: string; expiresAt: string; sends?: number };
 
 const ROLE_TEXT: Record<string, string> = { BUYER: 'buyer', APPROVER: 'approver', STAFF: 'store staff' };
 
@@ -55,8 +55,8 @@ export function MyInvitations() {
   );
 }
 
-/** A team owner's invitations that are still waiting, with Withdraw. */
-export function PendingInvites({ invites, revokePath, onChange }: { invites: PendingInvite[] | undefined; revokePath: (id: string) => string; onChange: () => void }) {
+/** A team owner's invitations that are still waiting, with Send again and Withdraw. */
+export function PendingInvites({ invites, revokePath, resendPath, onChange }: { invites: PendingInvite[] | undefined; revokePath: (id: string) => string; resendPath?: (id: string) => string; onChange: () => void }) {
   if (!invites?.length) return null;
   return (
     <div className="grid gap-2">
@@ -65,7 +65,8 @@ export function PendingInvites({ invites, revokePath, onChange }: { invites: Pen
         {invites.map((i) => (
           <li key={i.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-line px-3 py-2 text-sm">
             <span className="flex-1 min-w-[180px] truncate"><strong>{i.email}</strong> <Badge tone="neutral" className="ml-1">{ROLE_TEXT[i.role] ?? i.role.toLowerCase()}</Badge></span>
-            <span className="text-xs text-muted">Sent {formatDate(i.sentAt)} · expires {formatDate(i.expiresAt)}</span>
+            <span className="text-xs text-muted">Sent {formatDate(i.sentAt)} · link works until {formatDate(i.expiresAt)}</span>
+            {resendPath && <Button size="sm" variant="ghost" onClick={async () => { try { await post(resendPath(i.id)); toast.success(`A new link was sent to ${i.email}. The old link no longer works.`); onChange(); } catch (e) { toast.error((e as Error).message); } }}>Send again</Button>}
             <ConfirmButton variant="ghost" danger title={`Withdraw the invitation to ${i.email}?`} confirmLabel="Withdraw"
               onConfirm={async () => { await del(revokePath(i.id)); toast.success('Invitation withdrawn'); onChange(); }}>Withdraw</ConfirmButton>
           </li>
