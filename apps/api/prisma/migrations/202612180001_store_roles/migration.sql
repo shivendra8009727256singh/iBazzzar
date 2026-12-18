@@ -66,3 +66,14 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER "seller_stores_create_roles" AFTER INSERT ON "seller_stores" FOR EACH ROW EXECUTE FUNCTION "create_store_roles"();
+
+-- Code from before roles adds staff without a role. Give them the store's Manager role (what "staff" meant then), so
+-- the database can be upgraded before the new code is deployed without breaking invitations.
+CREATE FUNCTION "default_staff_role"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.role = 'STAFF' AND NEW."storeRoleId" IS NULL THEN
+    SELECT id INTO NEW."storeRoleId" FROM "store_roles" WHERE "storeId" = NEW."storeId" AND key = 'MANAGER';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "seller_members_default_role" BEFORE INSERT ON "seller_members" FOR EACH ROW EXECUTE FUNCTION "default_staff_role"();

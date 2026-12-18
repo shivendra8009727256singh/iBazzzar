@@ -43,7 +43,12 @@ describe('built-in roles', () => {
 
   it('a staff member always has a role of their own store (database rules)', async () => {
     const p = await ctx.register();
-    await expect(ctx.prisma.sellerMember.create({ data: { storeId, userId: p.user.id, role: 'STAFF' } })).rejects.toThrow();
+    // Added without a role (as code from before roles does): they become a Manager.
+    const added = await ctx.prisma.sellerMember.create({ data: { storeId, userId: p.user.id, role: 'STAFF' }, include: { storeRole: true } });
+    expect(added.storeRole.key).toBe('MANAGER');
+    await ctx.prisma.sellerMember.delete({ where: { storeId_userId: { storeId, userId: p.user.id } } });
+    // The owner has no role; a staff member's role can't be taken away.
+    await expect(ctx.prisma.sellerMember.update({ where: { storeId_userId: { storeId, userId: owner.user.id } }, data: { storeRoleId: roles.MANAGER.id } })).rejects.toThrow();
     const other = await ctx.register('seller', { storeName: 'Someone Else' });
     const foreign = await ctx.prisma.storeRole.findFirst({ where: { storeId: other.user.stores[0].id, key: 'MANAGER' } });
     await expect(ctx.prisma.sellerMember.create({ data: { storeId, userId: p.user.id, role: 'STAFF', storeRoleId: foreign.id } })).rejects.toThrow();
