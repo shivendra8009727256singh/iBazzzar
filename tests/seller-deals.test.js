@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createContext, address, key } from './setup/context.js';
 import { runDueJobs } from '../apps/api/src/services/jobs.js';
+import { builtInRole } from '../apps/api/src/services/store-roles.js';
 
 let ctx;
 let admin;
@@ -64,13 +65,15 @@ beforeAll(async () => {
   // A staff member of the seller's store (not the owner).
   staffMember = await ctx.register();
   const store = await ctx.prisma.sellerStore.findFirst({ where: { name: 'Deal Goods' } });
-  await ctx.prisma.sellerMember.create({ data: { storeId: store.id, userId: staffMember.user.id, role: 'STAFF' } });
+  // A packer: their role doesn't include deals.
+  const packer = await builtInRole(ctx.prisma, store.id, 'ORDERS');
+  await ctx.prisma.sellerMember.create({ data: { storeId: store.id, userId: staffMember.user.id, role: 'STAFF', storeRoleId: packer.id } });
 });
 afterAll(async () => { await ctx?.close(); });
 
 describe('A seller’s own deal', () => {
   let deal;
-  it('only the store owner can create one; it goes live at its start time', async () => {
+  it('only roles allowed to run deals can create one; it goes live at its start time', async () => {
     expect((await createDeal(staffMember, { listingIds: [A] })).status).toBe(403);
     const res = await createDeal(seller, { listingIds: [A] });
     expect(res.status, JSON.stringify(res.body)).toBe(201);

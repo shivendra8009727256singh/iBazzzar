@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Landmark, LogOut, ShieldCheck, UserPlus } from 'lucide-react';
-import { api, patch, put, post, del } from '@/lib/api';
-import { formatDate } from '@/lib/format';
+import Link from 'next/link';
+import { Landmark, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { api, patch, put, post } from '@/lib/api';
 import { PostalFields, type Postal } from '@/components/business-fields';
-import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
+import { useStoreCan } from '@/components/store-base';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, PageHeader, Spinner, Textarea, useFormErrors } from '@/components/ui';
 
 type Store = { name: string; description: string; legalName: string; gstin: string | null; contactPhone: string; pickupAddress: Postal; codEnabled: boolean; handlingDays: number; role: string; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; bankName: string | null; verified: boolean } | null };
@@ -30,16 +30,16 @@ function LeaveStore() {
 export default function SellerSettingsPage() {
   const { data, refetch } = useQuery({ queryKey: ['seller-overview'], queryFn: () => api<{ store: Store }>('/seller/overview') });
   const owner = data?.store.role === 'OWNER';
-  const { data: staff, refetch: refetchStaff } = useQuery({ queryKey: ['seller-staff'], queryFn: () => api<{ staff: { id: string; name: string; email: string; role: string; since: string }[]; invitations: PendingInvite[] }>('/seller/staff'), enabled: owner });
+  // The store profile: the owner and roles allowed to change settings. The bank account: the owner alone.
+  const canEdit = useStoreCan()('settings.manage');
   const [form, setForm] = useState<Partial<Store> | null>(null);
   const [bank, setBank] = useState({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '' });
-  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const storeErr = useFormErrors();
   const bankErr = useFormErrors();
   if (!data) return <Spinner />;
   const s = { ...data.store, ...form };
-  if (!owner) return <><PageHeader title="Store settings" /><div className="grid gap-5 max-w-2xl"><Alert tone="info">Only the store owner can change settings.</Alert><LeaveStore /></div></>;
+  if (!canEdit) return <><PageHeader title="Store settings" /><div className="grid gap-5 max-w-2xl"><Alert tone="info">Your role doesn’t include changing the store’s settings. Ask the store owner if you need it.</Alert><LeaveStore /></div></>;
   const saveStore = async () => {
     setBusy('store'); storeErr.clear();
     try { await patch('/seller/store', { description: s.description, contactPhone: s.contactPhone, codEnabled: s.codEnabled, handlingDays: Number(s.handlingDays), pickupAddress: s.pickupAddress }); toast.success('Store updated'); setForm(null); refetch(); } catch (e) { storeErr.set(e); } finally { setBusy(null); }
@@ -65,7 +65,7 @@ export default function SellerSettingsPage() {
           <Button className="justify-self-start" loading={busy === 'store'} onClick={saveStore}>Save store</Button>
         </section>
 
-        <section className="card card-pad grid gap-4">
+        {owner && <section className="card card-pad grid gap-4">
           <h2 className="text-lg flex items-center gap-2"><Landmark size={18} />Payout bank account</h2>
           {data.store.payoutAccount ? (
             <p className="text-[15px]">{data.store.payoutAccount.accountHolder} · ••••{data.store.payoutAccount.accountLast4} · {data.store.payoutAccount.ifsc} {data.store.payoutAccount.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="warning">Awaiting verification</Badge>}</p>
@@ -80,16 +80,14 @@ export default function SellerSettingsPage() {
             <Field label="Bank name (optional)"><Input value={bank.bankName} onChange={(e) => setBank({ ...bank, bankName: e.target.value })} /></Field>
           </div>
           <Button className="justify-self-start" loading={busy === 'bank'} onClick={saveBank}>{data.store.payoutAccount ? 'Replace bank account' : 'Save bank account'}</Button>
-        </section>
+        </section>}
 
-        <section className="card card-pad grid gap-4">
-          <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Staff</h2>
-          <p className="text-sm text-muted">Staff manage products, orders, returns and quotations. Settings, bank details and payments stay with you. Colleagues get an email invitation and join once they accept it.</p>
-          <ul className="grid gap-2">{staff?.staff.map((m) => <li key={m.id} className="flex items-center gap-3 text-sm"><span className="flex-1"><strong>{m.name}</strong> · {m.email}<span className="block text-xs text-muted">{m.role.toLowerCase()} since {formatDate(m.since)}</span></span>{m.role === 'STAFF' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} confirmLabel="Remove" onConfirm={async () => { await del(`/seller/staff/${m.id}`); refetchStaff(); }}>Remove</ConfirmButton>}</li>)}</ul>
-          <div className="flex gap-2 items-end"><Field label="Colleague’s email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field><Button loading={busy === 'staff'} onClick={async () => { setBusy('staff'); try { await post('/seller/staff', { email }); toast.success(`Invitation sent to ${email}`); setEmail(''); refetchStaff(); } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); } }} disabled={!email.includes('@')}>Send invitation</Button></div>
-          <p className="hint -mt-2">They can create an IBazzzar account with this email if they don’t have one.</p>
-          <PendingInvites invites={staff?.invitations} revokePath={(id) => `/seller/invitations/${id}`} onChange={refetchStaff} />
-        </section>
+        {owner ? (
+          <section className="card card-pad flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="text-lg flex items-center gap-2"><Users size={18} />Team & roles</h2><p className="text-sm text-muted">Invite people to help run the store and choose what each of them can do.</p></div>
+            <Link href="/seller/team" className="btn btn-outline">Manage team</Link>
+          </section>
+        ) : <LeaveStore />}
       </div>
     </>
   );

@@ -70,7 +70,7 @@ export function registerAdminPeople(app, { prisma }) {
     const id = uuid.parse(req.params.id);
     const u = await prisma.user.findUnique({
       where: { id },
-      include: { roles: true, addresses: true, orgMemberships: { include: { organization: true } }, sellerMemberships: { include: { store: true } } },
+      include: { roles: true, addresses: true, orgMemberships: { include: { organization: true } }, sellerMemberships: { include: { store: true, storeRole: { select: { name: true } } } } },
     });
     if (!u) throw new DomainError('User not found', 404);
     const [orders, orderStats, spent, returns, refunds, tickets, activity, sessions, wishlist, cart] = await Promise.all([
@@ -98,7 +98,7 @@ export function registerAdminPeople(app, { prisma }) {
       },
       addresses: u.addresses,
       organizations: u.orgMemberships.map((x) => ({ id: x.organization.id, name: x.organization.tradeName || x.organization.legalName, status: x.organization.status, role: x.role })),
-      stores: u.sellerMemberships.map((x) => ({ id: x.store.id, name: x.store.name, status: x.store.status, role: x.role })),
+      stores: u.sellerMemberships.map((x) => ({ id: x.store.id, name: x.store.name, status: x.store.status, role: x.role, roleName: x.role === 'OWNER' ? 'Owner' : x.storeRole?.name ?? null })),
       orders: orders.map((o) => ({ ...o, totalPaise: m(o.totalPaise) })), tickets, activity, notes: await notesFor(prisma, 'user', id),
     });
   });

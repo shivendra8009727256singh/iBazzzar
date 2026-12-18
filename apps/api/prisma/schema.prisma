@@ -622,24 +622,51 @@ model SellerStore {
   payouts         PayoutRecord[]
   media           MediaAsset[]
   invoiceSequences InvoiceSequence[]
+  roles           StoreRole[]
 
   @@index([status])
   @@map("seller_stores")
   promotions      Promotion[]
 }
 
+/// OWNER has every power and no storeRole. STAFF always has a storeRole (database CHECK), which says what they may do.
 model SellerMember {
-  storeId   String      @db.Uuid
-  userId    String      @db.Uuid
-  role      SellerRole
-  addedBy   String?     @db.Uuid
-  createdAt DateTime    @default(now()) @db.Timestamptz(3)
-  store     SellerStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storeId     String      @db.Uuid
+  userId      String      @db.Uuid
+  role        SellerRole
+  storeRoleId String?     @db.Uuid
+  addedBy     String?     @db.Uuid
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  store       SellerStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Composite key: a member's role always belongs to the same store.
+  storeRole   StoreRole?  @relation(fields: [storeRoleId, storeId], references: [id, storeId], onDelete: Restrict)
 
   @@id([storeId, userId])
   @@index([userId])
+  @@index([storeRoleId])
   @@map("seller_members")
+}
+
+/// A team role in one store. Built-in roles (key set: MANAGER, CATALOGUE, ORDERS, ACCOUNTS, SUPPORT) exist in every store
+/// and can't be renamed or deleted, only have their permissions adjusted; custom roles (key null) are the owner's own.
+/// Permissions come from storePermissions in packages/shared.
+model StoreRole {
+  id          String         @id @default(uuid()) @db.Uuid
+  storeId     String         @db.Uuid
+  key         String?
+  name        String
+  permissions String[]       @default([])
+  updatedBy   String?        @db.Uuid
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(3)
+  store       SellerStore    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  members     SellerMember[]
+
+  @@unique([storeId, key])
+  @@unique([id, storeId])
+  @@index([storeId])
+  @@map("store_roles")
 }
 
 model SellerVerification {

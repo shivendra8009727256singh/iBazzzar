@@ -2,7 +2,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
-import { DomainError, staffRoles, orgCan } from '../../../../packages/shared/src/index.js';
+import { DomainError, staffRoles, orgCan, storePermissionKeys, normalizeStorePermissions } from '../../../../packages/shared/src/index.js';
 import { sha256 } from '../lib/security.js';
 import { isConnectionUnavailable } from '../lib/db.js';
 import { capabilitiesOf } from '../services/permissions.js';
@@ -54,7 +54,7 @@ export function loadSession(prisma) {
             include: {
               roles: true,
               orgMemberships: { include: { organization: { select: { id: true, legalName: true, tradeName: true, status: true } } } },
-              sellerMemberships: { include: { store: { select: { id: true, name: true, slug: true, status: true } } } },
+              sellerMemberships: { include: { store: { select: { id: true, name: true, slug: true, status: true } }, storeRole: { select: { id: true, key: true, name: true, permissions: true } } } },
             },
           },
         },
@@ -88,7 +88,7 @@ export function loadSession(prisma) {
 export function publicUser(user, session) {
   const roles = (user.roles ?? []).map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
   const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role }));
-  const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role }));
+  const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null, permissions: storeMemberPermissions(m) }));
   return {
     id: user.id, name: user.name, email: user.email, phone: user.phone, avatarUrl: user.avatarUrl ?? null, emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt, marketingOptIn: user.marketingOptIn,
@@ -128,6 +128,27 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
   req.store = m.store;
   req.storeId = m.storeId;
   req.sellerRole = m.role;
+  req.sellerPermissions = storeMemberPermissions(m);
+  next();
+};
+
+/** What a store member may do: every store permission for the owner, otherwise their role's permissions. */
+export function storeMemberPermissions(m) {
+  return m.role === 'OWNER' ? [...storePermissionKeys] : normalizeStorePermissions(m.storeRole?.permissions ?? []);
+}
+
+const STORE_REFUSAL = {
+  'products.view': 'see products', 'products.manage': 'change products', 'stock.manage': 'change stock', 'deals.manage': 'run deals',
+  'orders.view': 'see orders', 'orders.fulfil': 'pack or ship orders', 'orders.cancel': 'cancel orders', 'returns.manage': 'handle returns',
+  'b2b.view': 'see quotation requests', 'b2b.manage': 'reply to business buyers', 'reviews.view': 'see reviews',
+  'finance.view': 'see sales and earnings', 'settings.manage': 'change store settings',
+};
+
+/** Runs after requireSeller (or the own-store loader): refuses unless the member's role allows `permission`. */
+export const storeCan = (permission) => (req, _res, next) => {
+  if (!(req.sellerPermissions ?? []).includes(permission)) {
+    throw new DomainError(`Your role in this store doesn’t allow you to ${STORE_REFUSAL[permission] ?? 'do this'}. Ask the store owner if you need it.`, 403);
+  }
   next();
 };
 

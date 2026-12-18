@@ -13,7 +13,7 @@ export type Product = {
 
 export type Category = { id: string; name: string; slug: string; description: string | null; imageUrl: string | null; parentId: string | null; products: number; gstRateBps: number | null };
 
-export type Membership = { id: string; name: string; status: string; role: string; slug?: string };
+export type Membership = { id: string; name: string; status: string; role: string; slug?: string; roleName?: string | null; permissions?: string[] };
 export type User = {
   id: string; name: string; email: string; phone: string | null; avatarUrl: string | null; emailVerifiedAt: string | null; createdAt: string; marketingOptIn: boolean;
   staffRole: string | null; staffRoleLabel: string | null; mfaRequired?: boolean; roles: string[]; organizations: Membership[]; stores: Membership[];

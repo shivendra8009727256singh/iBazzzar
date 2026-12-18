@@ -7,8 +7,7 @@ import { Zap, Plus, CalendarClock, Megaphone, Info, PackageX } from 'lucide-reac
 import { api, patch, post } from '@/lib/api';
 import { cn, formatDateTime, formatMoney } from '@/lib/format';
 import { Alert, Badge, Button, ConfirmButton, Empty, ErrorState, Field, Input, Modal, PageHeader, Spinner, StatusBadge, Tabs } from '@/components/ui';
-import { useIsOwnStore, useStoreBase } from '@/components/store-base';
-import { useSession } from '@/components/providers';
+import { useIsOwnStore, useStoreBase, useStoreCan } from '@/components/store-base';
 
 type DealProduct = { listingId: string; name: string; variantLabel: string; image: string | null; pricePaise: number; stock: number; status: string; note: string | null; dealPricePaise: number };
 type Sales = { orders: number; units: number; salesPaise: number; discountPaise: number; supportPaise: number };
@@ -35,10 +34,8 @@ function perUnit(pricePaise: number, discountBps: number, platformShareBps: numb
 export default function SellerDealsPage() {
   const b = useStoreBase();
   const ownStore = useIsOwnStore();
-  const { user } = useSession();
-  // Deals change prices and money, so only the store owner runs them; staff can look.
-  const store = user?.stores.find((x) => x.id === user.activeStoreId) ?? user?.stores[0];
-  const canManage = ownStore || store?.role === 'OWNER';
+  // Deals change prices and money: the owner and roles allowed to run deals (the page is only open to them).
+  const canManage = useStoreCan()('deals.manage');
   const [tab, setTab] = useState<'mine' | 'events'>('mine');
   const [form, setForm] = useState<{ id?: string; name: string; discount: string; start: string; end: string; ids: string[] } | null>(null);
   const [joining, setJoining] = useState<Deal | null>(null);
@@ -61,7 +58,6 @@ export default function SellerDealsPage() {
     <>
       <PageHeader title="Deals" description={ownStore ? 'Run flash deals on the store’s products and take part in IBazzzar sales.' : 'Run flash deals on your products, and join IBazzzar sales where IBazzzar pays part of the discount.'}
         actions={tab === 'mine' && canManage && <Button onClick={newDeal}><Plus size={16} />New deal</Button>} />
-      {!canManage && <Alert tone="info" className="mb-4">Only the store owner can create deals or join IBazzzar sales. You can see them here.</Alert>}
       <Tabs value={tab} onChange={setTab} items={[{ value: 'mine', label: 'My deals', count: deals.filter((d) => ['LIVE', 'SCHEDULED'].includes(d.state)).length }, { value: 'events', label: 'IBazzzar sales', count: events.length }]} />
 
       {tab === 'mine' ? (

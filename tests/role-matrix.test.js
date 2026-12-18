@@ -8,14 +8,15 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createContext, ORIGIN } from './setup/context.js';
-import { can, orgCan } from '../packages/shared/src/index.js';
+import { can, orgCan, storeRoleDefaults } from '../packages/shared/src/index.js';
+import { builtInRole } from '../apps/api/src/services/store-roles.js';
 import { hashPassword } from '../apps/api/src/lib/security.js';
 
 const MODULES = path.resolve(import.meta.dirname, '../apps/api/src/modules');
 const PASSWORD = 'Correct horse battery 9';
 const FAKE_ID = '00000000-0000-4000-8000-000000000000';
 
-/** [{ method, path, guard }] where guard is { staff: cap } | { seller: 'any'|'owner' } | { business: perm|null } | 'auth' | null. */
+/** [{ method, path, guard }] where guard is { staff: cap } | { seller: 'any'|'owner'|storePermission } | { business: perm|null } | 'auth' | null. */
 function readRoutes() {
   const files = [...fs.readdirSync(MODULES).filter((f) => f.endsWith('.js')).map((f) => path.join(MODULES, f)),
     ...fs.readdirSync(path.join(MODULES, 'admin')).map((f) => path.join(MODULES, 'admin', f))];
@@ -49,7 +50,9 @@ function readRoutes() {
     for (const m of src.matchAll(/app\.(get|post|put|patch|delete)\(`\$\{base\}([^`]*)`,([^\n]*)/g)) {
       const [, method, sub, rest] = m;
       const args = rest.split(/async\s*\(|\(req,|fulfil\(/)[0].split(',').map((a) => a.trim());
-      const sellerGuard = args.includes('owner') ? { seller: 'owner' } : { seller: 'any' };
+      // can('orders.view') lets in the owner and roles holding that permission; owner only the owner; seller/anyStatus any member.
+      const permission = args.map((a) => a.match(/^can\('([\w.]+)'\)/)?.[1]).find(Boolean);
+      const sellerGuard = args.includes('owner') ? { seller: 'owner' } : permission ? { seller: permission } : { seller: 'any' };
       routes.push({ method, path: `/api/seller${sub}`, guard: sellerGuard, file: path.basename(file) });
       if (!args.includes('sellerOnly')) routes.push({ method, path: `/api/admin/store${sub}`, guard: { staff: 'store.manage' }, file: path.basename(file) });
     }
@@ -98,8 +101,10 @@ beforeAll(async () => {
   const orgId = biz.user.organizations[0].id;
   actors.sellerOwner = { agent: seller.agent, kind: 'seller', role: 'OWNER' };
   const sellerStaff = await person('seller-staff');
-  await ctx.prisma.sellerMember.create({ data: { storeId, userId: sellerStaff.id, role: 'STAFF' } });
-  actors.sellerStaff = { user: sellerStaff, kind: 'seller', role: 'STAFF' };
+  // The Orders & packing role: some store permissions, not others, so both sides of every store guard are checked.
+  const ordersRole = await builtInRole(ctx.prisma, storeId, 'ORDERS');
+  await ctx.prisma.sellerMember.create({ data: { storeId, userId: sellerStaff.id, role: 'STAFF', storeRoleId: ordersRole.id } });
+  actors.sellerStaff = { user: sellerStaff, kind: 'seller', role: 'STAFF', permissions: storeRoleDefaults.ORDERS.permissions };
   actors.bizOwner = { agent: biz.agent, kind: 'business', role: 'OWNER' };
   for (const role of ['APPROVER', 'BUYER']) {
     const u = await person(`biz-${role.toLowerCase()}`);
@@ -129,7 +134,7 @@ function admitted(actor, guard) {
   if (guard === 'auth') return true;
   if (guard === 'anyStaff') return actor.kind === 'staff';
   if (guard.staff) return actor.kind === 'staff' && can(actor.role, guard.staff);
-  if (guard.seller) return actor.kind === 'seller' && (guard.seller === 'any' || actor.role === 'OWNER');
+  if (guard.seller) return actor.kind === 'seller' && (guard.seller === 'any' || actor.role === 'OWNER' || (guard.seller !== 'owner' && actor.permissions.includes(guard.seller)));
   if ('business' in guard) return actor.kind === 'business' && (guard.business === null || orgCan(actor.role, guard.business));
   return true;
 }

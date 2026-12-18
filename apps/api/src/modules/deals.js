@@ -53,9 +53,9 @@ const sellerDealSchema = z.object({
   listingIds: z.array(uuid).min(1, 'Choose at least one product').max(100),
 });
 
-export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
+export function mountStoreDealRoutes(app, { prisma }, { base, can }) {
   /** My deals, and IBazzzar's sale events I can join. */
-  app.get(`${base}/deals`, seller, async (req, res) => {
+  app.get(`${base}/deals`, can('deals.manage'), async (req, res) => {
     const now = new Date();
     const [rules, mine, events] = await Promise.all([
       getSetting(prisma, 'deals'),
@@ -79,7 +79,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
   });
 
   /** A new deal on my products. Live from its start time; I fund the whole discount. */
-  app.post(`${base}/deals`, owner, async (req, res) => {
+  app.post(`${base}/deals`, can('deals.manage'), async (req, res) => {
     const input = sellerDealSchema.parse(req.body);
     const deal = await transaction(prisma, async (tx) => {
       await checkDealTerms(tx, { kind: 'SELLER', ...input });
@@ -100,7 +100,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
   });
 
   /** Changes a deal that hasn't started yet. */
-  app.patch(`${base}/deals/:id`, owner, async (req, res) => {
+  app.patch(`${base}/deals/:id`, can('deals.manage'), async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = sellerDealSchema.parse(req.body);
     await transaction(prisma, async (tx) => {
@@ -124,7 +124,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
   });
 
   /** Ends a live deal now, or cancels one that hasn't started. Orders already placed keep their price. */
-  app.post(`${base}/deals/:id/end`, owner, async (req, res) => {
+  app.post(`${base}/deals/:id/end`, can('deals.manage'), async (req, res) => {
     const id = uuid.parse(req.params.id);
     const p = await prisma.promotion.findUnique({ where: { id } });
     if (!p || p.kind !== 'SELLER' || p.storeId !== req.storeId) throw new DomainError('Deal not found', 404);
@@ -137,7 +137,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
   });
 
   /** Asks to put products in an IBazzzar sale event, on the event's terms (shown to the seller first). */
-  app.post(`${base}/events/:id/join`, owner, async (req, res) => {
+  app.post(`${base}/events/:id/join`, can('deals.manage'), async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { listingIds } = z.object({ listingIds: z.array(uuid).min(1, 'Choose at least one product').max(100) }).parse(req.body);
     const event = await transaction(prisma, async (tx) => {
@@ -161,7 +161,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, seller, owner }) {
   });
 
   /** Takes a product back out of an event: any time while waiting, or before the sale starts. */
-  app.post(`${base}/events/:id/withdraw`, owner, async (req, res) => {
+  app.post(`${base}/events/:id/withdraw`, can('deals.manage'), async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { listingId } = z.object({ listingId: uuid }).parse(req.body);
     const item = await prisma.promotionItem.findUnique({ where: { promotionId_listingId: { promotionId: id, listingId } }, include: { promotion: true, listing: { select: { storeId: true } } } });

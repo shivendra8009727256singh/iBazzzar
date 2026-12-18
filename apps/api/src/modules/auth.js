@@ -31,7 +31,7 @@ export const MFA_ACCOUNT_LIMIT = 10;
 const userInclude = {
   roles: true,
   orgMemberships: { include: { organization: { select: { id: true, legalName: true, tradeName: true, status: true } } } },
-  sellerMemberships: { include: { store: { select: { id: true, name: true, slug: true, status: true } } } },
+  sellerMemberships: { include: { store: { select: { id: true, name: true, slug: true, status: true } }, storeRole: { select: { id: true, key: true, name: true, permissions: true } } } },
 };
 
 const taxFields = (p) => ({ businessType: p.businessType, gstRegistered: p.gstRegistered, gstin: p.gstin ?? null, pan: p.pan ?? (p.gstin ? panFromGstin(p.gstin) : null) });

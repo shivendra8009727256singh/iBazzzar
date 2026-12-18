@@ -8,7 +8,7 @@
 //   • its notices go to the staff who run it; the storefront marks its offers as sold by IBazzzar;
 //   • everything about it (name, legal name, GSTIN, warehouse, address…) can be changed here at any time.
 import { z } from 'zod';
-import { DomainError, assertStateCode, panFromGstin } from '../../../../../packages/shared/src/index.js';
+import { DomainError, assertStateCode, panFromGstin, storePermissionKeys } from '../../../../../packages/shared/src/index.js';
 import { ownStoreSchema } from '../../../../../packages/validation/src/index.js';
 import { requireStaff } from '../../http/middleware.js';
 import { transaction, Prisma } from '../../lib/db.js';
@@ -52,6 +52,7 @@ export function registerOwnStore(app, ctx) {
     req.store = store;
     req.storeId = store.id;
     req.sellerRole = 'OWNER';
+    req.sellerPermissions = [...storePermissionKeys];
     next();
   };
   registerOwnStoreRoutes(app, ctx, [manage, loadPlatformStore]);

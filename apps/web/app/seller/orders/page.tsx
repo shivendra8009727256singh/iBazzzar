@@ -9,7 +9,7 @@ import { api, post } from '@/lib/api';
 import { formatDateTime, formatMoney, label, PAYMENT_TEXT } from '@/lib/format';
 import { InvoiceView, type Invoice } from '@/components/invoice-view';
 import { Alert, Badge, Button, ConfirmButton, Empty, Field, Input, Modal, PageHeader, Pagination, Select, Spinner, StatusBadge, Tabs, useFormErrors } from '@/components/ui';
-import { useStoreBase } from '@/components/store-base';
+import { useStoreBase, useStoreCan } from '@/components/store-base';
 
 type Parcel = {
   id: string; orderNumber: string; status: string; orderStatus: string; paymentMethod: string; paymentStatus: string; mode: string; createdAt: string;
@@ -77,6 +77,7 @@ function InvoiceButton({ id }: { id: string }) {
 
 function Orders() {
   const b = useStoreBase();
+  const can = useStoreCan();
   const initial = useSearchParams().get('status') ?? 'PENDING';
   const [status, setStatus] = useState(initial);
   const [page, setPage] = useState(1);
@@ -105,13 +106,13 @@ function Orders() {
               {p.shipments.map((s) => (
                 <div key={s.id} className="px-5 pb-4 text-sm">
                   <p className="flex flex-wrap items-center gap-2"><PackageCheck size={15} className="text-forest" /><strong>{s.carrier}</strong> · {s.trackingRef} <StatusBadge status={s.status} />{s.provider === 'SANDBOX' && <Badge tone="gold">Sandbox</Badge>}</p>
-                  <div className="mt-2"><TrackingUpdate shipment={s} onDone={refetch} /></div>
+                  {can('orders.fulfil') && <div className="mt-2"><TrackingUpdate shipment={s} onDone={refetch} /></div>}
                 </div>
               ))}
               <footer className="flex flex-wrap gap-2 px-5 py-3 border-t border-line">
-                {p.status === 'PENDING' && <Button size="sm" onClick={async () => { try { await post(`${b}/orders/${p.id}/pack`); toast.success('Marked as packed'); refetch(); } catch (e) { toast.error((e as Error).message); } }}>Mark packed</Button>}
-                {p.status === 'PACKED' && <ShipDialog p={p} onDone={refetch} />}
-                {['PENDING', 'PACKED'].includes(p.status) && <ConfirmButton danger title="Cancel this parcel?" body="Stock is put back. A paid customer is refunded automatically." confirmLabel="Cancel parcel" reason={{ label: 'Reason shown to the customer' }} onConfirm={async (reason) => { await post(`${b}/orders/${p.id}/cancel`, { reason }); refetch(); }}>Cancel</ConfirmButton>}
+                {p.status === 'PENDING' && can('orders.fulfil') && <Button size="sm" onClick={async () => { try { await post(`${b}/orders/${p.id}/pack`); toast.success('Marked as packed'); refetch(); } catch (e) { toast.error((e as Error).message); } }}>Mark packed</Button>}
+                {p.status === 'PACKED' && can('orders.fulfil') && <ShipDialog p={p} onDone={refetch} />}
+                {['PENDING', 'PACKED'].includes(p.status) && can('orders.cancel') && <ConfirmButton danger title="Cancel this parcel?" body="Stock is put back. A paid customer is refunded automatically." confirmLabel="Cancel parcel" reason={{ label: 'Reason shown to the customer' }} onConfirm={async (reason) => { await post(`${b}/orders/${p.id}/cancel`, { reason }); refetch(); }}>Cancel</ConfirmButton>}
                 {p.invoiceNumber && <InvoiceButton id={p.id} />}
               </footer>
             </article>

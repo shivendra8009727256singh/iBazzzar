@@ -91,7 +91,7 @@ test('every role can open every page of its area without errors', async ({ brows
     // Seller: owner and staff (the sample store, which has products and orders)
     const { rows: [store] } = await db.query(`SELECT id FROM seller_stores WHERE slug = 'the-everyday-collective'`);
     const sellerOwner = await member(`INSERT INTO seller_members ("storeId", "userId", role) VALUES ($2, $1, 'OWNER')`, [store.id]);
-    const sellerStaff = await member(`INSERT INTO seller_members ("storeId", "userId", role) VALUES ($2, $1, 'STAFF')`, [store.id]);
+    const sellerStaff = await member(`INSERT INTO seller_members ("storeId", "userId", role, "storeRoleId") VALUES ($2, $1, 'STAFF', (SELECT id FROM store_roles WHERE "storeId" = $2 AND key = 'MANAGER'))`, [store.id]);
     for (const [name, p] of [['seller owner', sellerOwner], ['seller staff', sellerStaff]]) {
       report.push(...(await sweep(await p.ctx.newPage(), SELLER)).map((x) => `${name} ${x}`));
     }

@@ -7,6 +7,30 @@
 import { DomainError } from '../../../../packages/shared/src/index.js';
 import { audit, notify } from '../lib/audit.js';
 import { queueEmail } from '../lib/email.js';
+import { builtInRole } from './store-roles.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The store role an invitation gives. Store invitations name a role of that store by id; older ones say STAFF, which
+ * meant what a Manager can do. A role deleted since falls back to nothing (the owner can't delete a role while an
+ * invitation is waiting for it, so this is only a safety net).
+ */
+async function invitedStoreRole(tx, inv) {
+  if (UUID.test(inv.role)) {
+    const role = await tx.storeRole.findUnique({ where: { id: inv.role } });
+    return role?.storeId === inv.storeId ? role : null;
+  }
+  return builtInRole(tx, inv.storeId, 'MANAGER');
+}
+
+/** Readable role names for invitations (store invitations hold a role id). */
+async function roleNames(db, rows) {
+  const ids = [...new Set(rows.filter((r) => r.storeId && UUID.test(r.role)).map((r) => r.role))];
+  const roles = ids.length ? await db.storeRole.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+  const names = new Map(roles.map((r) => [r.id, r.name]));
+  return (r) => (r.storeId ? (UUID.test(r.role) ? names.get(r.role) ?? 'Team member' : 'Manager') : r.role.charAt(0) + r.role.slice(1).toLowerCase());
+}
 
 export const INVITE_DAYS = 14;
 /** Pending invitations one team may have at a time (keeps the form from being used to send mail in bulk). */
@@ -25,8 +49,11 @@ async function lockTeam(tx, { organizationId, storeId }) {
   return (await tx.sellerStore.findUnique({ where: { id: storeId }, select: { name: true } })).name;
 }
 
-/** Invites `email` to a team. Returns the pending invitation (an existing one for the same address is reused). */
-export async function invite(tx, { organizationId = null, storeId = null, email, role, inviter }) {
+/**
+ * Invites `email` to a team. Returns the pending invitation (an existing one for the same address is reused).
+ * `role` is BUYER/APPROVER for a business, or the id of one of the store's roles for a store (`roleName` for the email).
+ */
+export async function invite(tx, { organizationId = null, storeId = null, email, role, roleName = null, inviter }) {
   const teamName = await lockTeam(tx, { organizationId, storeId });
   const address = email.trim().toLowerCase();
   if (address === inviter.email.toLowerCase()) throw new DomainError('You are already on this team', 409, { email: 'That’s your own email' });
@@ -54,7 +81,7 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
   const invitation = await tx.teamInvitation.create({
     data: { ...team, email: address, role, invitedBy: inviter.id, expiresAt: new Date(now.getTime() + INVITE_DAYS * 86_400_000) },
   });
-  const what = organizationId ? `the ${teamName} business account as ${role.toLowerCase()}` : `${teamName} as store staff`;
+  const what = organizationId ? `the ${teamName} business account as ${role.toLowerCase()}` : `${teamName} as ${roleName ? `${roleName} (store team)` : 'store staff'}`;
   if (existingUser) await notify(tx, existingUser.id, { title: 'Team invitation', body: `${inviter.name} invited you to join ${what}.`, link: '/account#invitations' });
   await queueEmail(tx, {
     to: address, kind: 'team.invitation',
@@ -67,12 +94,14 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
   return invitation;
 }
 
-/** Pending invitations of one team, for its owner. */
-export function pendingForTeam(db, { organizationId = null, storeId = null }) {
-  return db.teamInvitation.findMany({
+/** Pending invitations of one team, for its owner (with `roleName`). */
+export async function pendingForTeam(db, { organizationId = null, storeId = null }) {
+  const rows = await db.teamInvitation.findMany({
     where: { ...(organizationId ? { organizationId } : { storeId }), status: 'PENDING', expiresAt: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
   });
+  const name = await roleNames(db, rows);
+  return rows.map((r) => ({ ...r, roleName: name(r) }));
 }
 
 /** Pending invitations addressed to this user, with the team's name and who sent them. */
@@ -84,8 +113,9 @@ export async function pendingForUser(db, user) {
   });
   const inviters = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.invitedBy))] } }, select: { id: true, name: true } });
   const names = new Map(inviters.map((u) => [u.id, u.name]));
+  const roleName = await roleNames(db, rows);
   return rows.map((r) => ({
-    id: r.id, kind: kindOf(r), role: r.role, expiresAt: r.expiresAt, createdAt: r.createdAt,
+    id: r.id, kind: kindOf(r), role: r.storeId ? roleName(r) : r.role, expiresAt: r.expiresAt, createdAt: r.createdAt,
     team: r.organization ? r.organization.tradeName || r.organization.legalName : r.store?.name,
     invitedBy: names.get(r.invitedBy) ?? 'A team owner',
   }));
@@ -109,11 +139,15 @@ export async function accept(tx, { id, user }) {
     if (!existing) await tx.organizationMember.create({ data: { organizationId: inv.organizationId, userId: user.id, role: inv.role, addedBy: inv.invitedBy } });
   } else {
     const existing = await tx.sellerMember.findUnique({ where: { storeId_userId: { storeId: inv.storeId, userId: user.id } } });
-    if (!existing) await tx.sellerMember.create({ data: { storeId: inv.storeId, userId: user.id, role: 'STAFF', addedBy: inv.invitedBy } });
+    if (!existing) {
+      const role = await invitedStoreRole(tx, inv);
+      if (!role) throw new DomainError('The role in this invitation no longer exists. Ask the owner to send a new invitation.', 410);
+      await tx.sellerMember.create({ data: { storeId: inv.storeId, userId: user.id, role: 'STAFF', storeRoleId: role.id, addedBy: inv.invitedBy } });
+    }
   }
   const done = await tx.teamInvitation.update({ where: { id }, data: { status: 'ACCEPTED', acceptedBy: user.id, respondedAt: new Date() } });
   await audit(tx, { actorId: user.id, action: `${kindOf(inv)}.invitation-accepted`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: id, role: inv.role } });
-  await notify(tx, inv.invitedBy, { title: 'Invitation accepted', body: `${user.name} joined your team.`, link: inv.organizationId ? '/business/team' : '/seller/settings' });
+  await notify(tx, inv.invitedBy, { title: 'Invitation accepted', body: `${user.name} joined your team.`, link: inv.organizationId ? '/business/team' : '/seller/team' });
   return done;
 }
 
@@ -135,4 +169,4 @@ export async function revoke(tx, { id, organizationId = null, storeId = null, ac
 }
 
 /** The public shape of an invitation for the team owner's list. */
-export const invitationView = (r) => ({ id: r.id, email: r.email, role: r.role, sentAt: r.createdAt, expiresAt: r.expiresAt });
+export const invitationView = (r) => ({ id: r.id, email: r.email, role: r.storeId ? r.roleName ?? r.role : r.role, roleId: r.storeId && UUID.test(r.role) ? r.role : null, sentAt: r.createdAt, expiresAt: r.expiresAt });

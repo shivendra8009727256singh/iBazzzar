@@ -10,7 +10,7 @@ import { api, patch, post } from '@/lib/api';
 import { formatDateTime, formatMoney, label, rupeesToPaise, cn } from '@/lib/format';
 import { TierEditor } from '@/components/tier-editor';
 import { Alert, Badge, Button, Empty, Field, Input, Modal, PageHeader, Select, Spinner, StatusBadge, Tabs, useFormErrors } from '@/components/ui';
-import { useIsOwnStore, useStoreBase } from '@/components/store-base';
+import { useIsOwnStore, useStoreBase, useStoreCan } from '@/components/store-base';
 
 type Listing = {
   id: string; sku: string; status: string; productStatus: string; ownsProduct: boolean; catalogProductId: string; slug: string; name: string; brand: string; variantLabel: string; image: string;
@@ -93,6 +93,8 @@ function Stock({ l, onSaved }: { l: Listing; onSaved: () => void }) {
 function Products() {
   const b = useStoreBase();
   const ownStore = useIsOwnStore();
+  const can = useStoreCan();
+  const edit = can('products.manage');
   const filter = useSearchParams().get('filter');
   const [tab, setTab] = useState(filter === 'low' ? 'LOW' : '');
   const [q, setQ] = useState('');
@@ -102,7 +104,7 @@ function Products() {
   const count = (s: string) => data.listings.filter((l) => l.status === s).length;
   return (
     <>
-      <PageHeader title="Products & stock" description={ownStore ? 'Every change goes live at once.' : 'Price and stock changes go live at once. New products and content edits are reviewed first.'} actions={<Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link>} />
+      <PageHeader title="Products & stock" description={ownStore ? 'Every change goes live at once.' : 'Price and stock changes go live at once. New products and content edits are reviewed first.'} actions={edit && <Link href={`${b}/products/new`} className="btn btn-primary"><Plus size={16} />Add product</Link>} />
       <div className="relative max-w-sm mb-4"><Search size={16} className="absolute left-3 top-3.5 text-muted" /><label htmlFor="ps" className="sr-only">Search your products</label><input id="ps" className="input pl-9" placeholder="Search by name or SKU" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <Tabs value={tab} onChange={setTab} items={[{ value: '', label: 'All', count: data.listings.length }, { value: 'APPROVED', label: 'Live', count: count('APPROVED') }, { value: 'PENDING', label: 'In review', count: count('PENDING') }, { value: 'CHANGES_REQUESTED', label: 'Needs changes', count: count('CHANGES_REQUESTED') }, { value: 'PAUSED', label: 'Paused', count: count('PAUSED') }, { value: 'LOW', label: 'Low stock' }]} />
       {rows.length ? (
@@ -120,17 +122,17 @@ function Products() {
               <div className="text-sm min-w-[120px]"><p className="price">{formatMoney(l.pricePaise)}</p><p className="mrp text-xs">{formatMoney(l.mrpPaise)}</p></div>
               <div className={cn('text-sm min-w-[110px]', l.stock <= data.lowStockThreshold && 'text-warning font-semibold')}><p>{l.stock} available</p><p className="text-xs text-muted">{l.reserved} held</p></div>
               <div className="flex flex-wrap gap-2">
-                <EditListing l={l} onSaved={refetch} />
-                <Stock l={l} onSaved={refetch} />
-                {['APPROVED', 'PAUSED'].includes(l.status) && <Button size="sm" variant="ghost" onClick={async () => { await patch(`${b}/listings/${l.id}`, { paused: l.status === 'APPROVED' }); refetch(); }}>{l.status === 'APPROVED' ? 'Pause' : 'Resume'}</Button>}
-                {l.ownsProduct && l.productStatus !== 'REJECTED' && <Link href={`${b}/products/${l.catalogProductId}/edit`} className="btn btn-ghost btn-sm">Edit product page</Link>}
-                {l.ownsProduct && <Link href={`${b}/products/new?variantOf=${l.catalogProductId}`} className="btn btn-ghost btn-sm">Add variant</Link>}
+                {edit && <EditListing l={l} onSaved={refetch} />}
+                {can('stock.manage') && <Stock l={l} onSaved={refetch} />}
+                {edit && ['APPROVED', 'PAUSED'].includes(l.status) && <Button size="sm" variant="ghost" onClick={async () => { await patch(`${b}/listings/${l.id}`, { paused: l.status === 'APPROVED' }); refetch(); }}>{l.status === 'APPROVED' ? 'Pause' : 'Resume'}</Button>}
+                {edit && l.ownsProduct && l.productStatus !== 'REJECTED' && <Link href={`${b}/products/${l.catalogProductId}/edit`} className="btn btn-ghost btn-sm">Edit product page</Link>}
+                {edit && l.ownsProduct && <Link href={`${b}/products/new?variantOf=${l.catalogProductId}`} className="btn btn-ghost btn-sm">Add variant</Link>}
                 {l.status === 'APPROVED' && <Link href={`/products/${l.slug}`} className="btn btn-ghost btn-sm">View</Link>}
               </div>
             </article>
           ))}
         </div>
-      ) : <div className="card"><Empty title="No products here" action={<Link href={`${b}/products/new`} className="btn btn-primary">Add your first product</Link>} /></div>}
+      ) : <div className="card"><Empty title="No products here" action={edit ? <Link href={`${b}/products/new`} className="btn btn-primary">Add your first product</Link> : undefined} /></div>}
     </>
   );
 }

@@ -6,7 +6,7 @@ import { FileText, Paperclip } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn, formatDate, formatDateTime, formatMoney, label, rupeesToPaise } from '@/lib/format';
 import { Alert, Badge, Button, Empty, Field, Input, Modal, PageHeader, Select, Spinner, StatusBadge, Textarea, useFormErrors } from '@/components/ui';
-import { useStoreBase } from '@/components/store-base';
+import { useStoreBase, useStoreCan } from '@/components/store-base';
 
 type Req = {
   rfqId: string; number: string; title: string; status: string; notes: string; deliveryPincode: string; neededBy: string | null; createdAt: string; buyer: string; buyerGstin: string | null;
@@ -68,7 +68,7 @@ function QuoteForm({ r, listings, onDone }: { r: Req; listings: MyListing[]; onD
   );
 }
 
-function Thread({ r, onSent }: { r: Req; onSent: () => void }) {
+function Thread({ r, onSent, canReply }: { r: Req; onSent: () => void; canReply: boolean }) {
   const b = useStoreBase();
   const [text, setText] = useState('');
   return (
@@ -76,15 +76,17 @@ function Thread({ r, onSent }: { r: Req; onSent: () => void }) {
       <ol className="grid gap-2 max-h-44 overflow-y-auto mb-2">
         {r.messages.map((m) => <li key={m.id} className={cn('rounded-xl px-3 py-2 text-sm max-w-[85%]', m.side === 'SELLER' ? 'ml-auto bg-emerald text-white' : 'bg-cream border border-line')}>{m.body}<span className={cn('block text-[11px]', m.side === 'SELLER' ? 'text-white/70' : 'text-muted')}>{formatDateTime(m.at)}</span></li>)}
       </ol>
-      <div className="flex gap-2"><label className="sr-only" htmlFor={`sm-${r.rfqId}`}>Message the buyer</label><Input id={`sm-${r.rfqId}`} placeholder="Message the buyer" value={text} onChange={(e) => setText(e.target.value)} /><Button size="sm" variant="outline" disabled={text.trim().length < 2} onClick={async () => { try { await post(`${b}/rfqs/${r.rfqId}/messages`, { body: text }); setText(''); onSent(); } catch (e) { toast.error((e as Error).message); } }}>Send</Button></div>
+      {canReply && <div className="flex gap-2"><label className="sr-only" htmlFor={`sm-${r.rfqId}`}>Message the buyer</label><Input id={`sm-${r.rfqId}`} placeholder="Message the buyer" value={text} onChange={(e) => setText(e.target.value)} /><Button size="sm" variant="outline" disabled={text.trim().length < 2} onClick={async () => { try { await post(`${b}/rfqs/${r.rfqId}/messages`, { body: text }); setText(''); onSent(); } catch (e) { toast.error((e as Error).message); } }}>Send</Button></div>}
     </div>
   );
 }
 
 export default function SellerRfqsPage() {
   const b = useStoreBase();
+  const reply = useStoreCan()('b2b.manage');
   const { data, refetch } = useQuery({ queryKey: [b, 'seller-rfqs'], queryFn: () => api<{ requests: Req[] }>(`${b}/rfqs`) });
-  const { data: mine } = useQuery({ queryKey: [b, 'seller-listings', ''], queryFn: () => api<{ listings: MyListing[] }>(`${b}/products`) });
+  // Quotes are priced from the store's own listings; only people who can send quotes need them.
+  const { data: mine } = useQuery({ queryKey: [b, 'seller-listings', ''], queryFn: () => api<{ listings: MyListing[] }>(`${b}/products`), enabled: reply });
   if (!data) return <Spinner />;
   return (
     <>
@@ -101,8 +103,8 @@ export default function SellerRfqsPage() {
               <p className="text-sm text-muted mt-2 whitespace-pre-line">{r.notes}</p>
               {r.attachments.length > 0 && <div className="flex flex-wrap gap-2 mt-2">{r.attachments.map((a) => <a key={a.name} href={a.url} target="_blank" rel="noreferrer" className="badge badge-neutral"><Paperclip size={12} />{a.name}</a>)}</div>}
               {r.quotation?.revisions[0] && <p className="mt-3 text-sm"><Badge tone="info">Rev {r.quotation.revisions[0].revision}</Badge> {formatMoney(r.quotation.revisions[0].totalPaise)} · valid till {formatDate(r.quotation.revisions[0].validUntil)}</p>}
-              {['OPEN', 'QUOTED'].includes(r.status) && r.quotation?.status !== 'ACCEPTED' && <div className="mt-4"><QuoteForm r={r} listings={mine?.listings ?? []} onDone={refetch} /></div>}
-              {['OPEN', 'QUOTED'].includes(r.status) && <Thread r={r} onSent={refetch} />}
+              {reply && ['OPEN', 'QUOTED'].includes(r.status) && r.quotation?.status !== 'ACCEPTED' && <div className="mt-4"><QuoteForm r={r} listings={mine?.listings ?? []} onDone={refetch} /></div>}
+              {['OPEN', 'QUOTED'].includes(r.status) && <Thread r={r} onSent={refetch} canReply={reply} />}
             </article>
           ))}
         </div>
