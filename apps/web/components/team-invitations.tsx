@@ -23,7 +23,7 @@ export function PausedTeams({ teams }: { teams?: PausedTeam[] }) {
 type MyInvitation = { id: string; kind: 'business' | 'store'; team: string; role: string; invitedBy: string; expiresAt: string };
 export type PendingInvite = { id: string; email: string; role: string; sentAt: string; expiresAt: string; sends?: number };
 
-const ROLE_TEXT: Record<string, string> = { BUYER: 'buyer', APPROVER: 'approver', STAFF: 'store staff' };
+const ROLE_TEXT: Record<string, string> = { BUYER: 'buyer', APPROVER: 'approver', FINANCE: 'finance', ADMIN: 'admin', STAFF: 'store staff' };
 
 /** Invitations addressed to the signed-in person, with Accept / Decline. Renders nothing when there are none. */
 export function MyInvitations() {

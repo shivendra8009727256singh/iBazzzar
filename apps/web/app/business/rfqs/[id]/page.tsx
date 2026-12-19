@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Paperclip, MessageSquare, Store, Trophy, Repeat2 } from 'lucide-react';
 import { api, post } from '@/lib/api';
 import { cn, formatDate, formatDateTime, formatMoney, label } from '@/lib/format';
+import { useOrgCan } from '@/components/org-access';
 import { Alert, Badge, Button, ConfirmButton, Spinner, StatusBadge, Textarea, ErrorState } from '@/components/ui';
 
 type Revision = { revision: number; terms: string; validUntil: string; deliveryDays: number; paymentTerms: string; shippingPaise: number; subtotalPaise: number; taxPaise: number; totalPaise: number; createdAt: string; items: { rfqItemId: string; quantity: number; unitPaise: number; taxRateBps: number }[] };
@@ -38,6 +39,7 @@ function Chat({ rfqId, storeId, messages, onSent }: { rfqId: string; storeId: st
 
 export default function RfqDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const can = useOrgCan();
   const router = useRouter();
   const qc = useQueryClient();
   const { data, error, refetch } = useQuery({ queryKey: ['rfq', id], queryFn: () => api<Detail>(`/business/rfqs/${id}`) });
@@ -64,8 +66,8 @@ export default function RfqDetail({ params }: { params: Promise<{ id: string }> 
         <p className="text-muted whitespace-pre-line text-[15px]">{rfq.notes}</p>
         {data.attachments.length > 0 && <div className="flex flex-wrap gap-2">{data.attachments.map((a) => <a key={a.id} href={a.url} className="badge badge-neutral" target="_blank" rel="noreferrer"><Paperclip size={12} />{a.name}</a>)}</div>}
         <div className="flex flex-wrap gap-2">
-          {['OPEN', 'QUOTED'].includes(rfq.status) && <ConfirmButton danger title="Cancel this request?" body="Sellers will stop quoting. Open quotations are withdrawn." confirmLabel="Cancel request" onConfirm={async () => { await post(`/business/rfqs/${id}/cancel`); refetch(); }}>Cancel request</ConfirmButton>}
-          <Link href={`/business/rfqs/new?from=${id}`} className="btn btn-outline btn-sm"><Repeat2 size={15} />Request again</Link>
+          {can('rfq.create') && ['OPEN', 'QUOTED'].includes(rfq.status) && <ConfirmButton danger title="Cancel this request?" body="Sellers will stop quoting. Open quotations are withdrawn." confirmLabel="Cancel request" onConfirm={async () => { await post(`/business/rfqs/${id}/cancel`); refetch(); }}>Cancel request</ConfirmButton>}
+          {can('rfq.create') && <Link href={`/business/rfqs/new?from=${id}`} className="btn btn-outline btn-sm"><Repeat2 size={15} />Request again</Link>}
         </div>
       </section>
       {data.purchaseOrderId && <Alert tone="success" title="A quotation was accepted">See it under <Link href="/business/purchase-orders" className="underline">Purchase orders</Link>.</Alert>}
@@ -89,7 +91,7 @@ export default function RfqDetail({ params }: { params: Promise<{ id: string }> 
                 </dl>
                 <p className="text-sm text-muted mt-2">{q.current.terms}</p>
                 {q.revisions.length > 1 && <details className="mt-2 text-sm"><summary className="link cursor-pointer">Earlier revisions</summary><ul className="mt-1 grid gap-1">{q.revisions.slice(1).map((r) => <li key={r.revision} className="text-muted">Rev {r.revision}: {formatMoney(r.totalPaise)} · {formatDate(r.createdAt)}</li>)}</ul></details>}
-                {q.status === 'OPEN' && !data.purchaseOrderId && (
+                {can('quote.decide') && q.status === 'OPEN' && !data.purchaseOrderId && (
                   <div className="flex flex-wrap gap-2 mt-4">
                     <ConfirmButton variant="primary" size="sm" title="Accept this quotation?" body={`A purchase order for ${formatMoney(q.current.totalPaise)} will be created. Other sellers’ quotes on this request will be closed.`} confirmLabel="Accept and create PO" onConfirm={() => accept(q.quotationId!)}>Accept quotation</ConfirmButton>
                     <ConfirmButton title="Decline this quotation?" body="The seller can send a revised quote." confirmLabel="Decline" reason={{ label: 'Reason for the seller (optional)', min: 0 }} onConfirm={async (reason) => { await post(`/business/quotes/${q.quotationId}/reject`, { reason: reason || undefined }); refetch(); }}>Decline</ConfirmButton>
@@ -97,7 +99,7 @@ export default function RfqDetail({ params }: { params: Promise<{ id: string }> 
                 )}
               </>
             ) : <p className="text-sm text-muted mt-3">This seller hasn’t quoted yet.</p>}
-            {['OPEN', 'QUOTED'].includes(rfq.status) && <Chat rfqId={id} storeId={q.storeId} messages={q.messages} onSent={() => refetch()} />}
+            {can('rfq.create') && ['OPEN', 'QUOTED'].includes(rfq.status) && <Chat rfqId={id} storeId={q.storeId} messages={q.messages} onSent={() => refetch()} />}
           </article>
         ))}
       </div>

@@ -374,7 +374,8 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
   app.get(`${base}/purchase-orders`, can('b2b.view'), async (req, res) => {
     const rows = await prisma.purchaseOrder.findMany({ where: { storeId: req.storeId, status: { not: 'PENDING_APPROVAL' } }, orderBy: { createdAt: 'desc' }, take: 100, include: { history: { orderBy: { createdAt: 'asc' } }, order: true } });
-    res.json({ purchaseOrders: rows.map((p) => ({ ...poView(p), order: p.order ? { number: p.order.number, status: p.order.status } : null })) });
+    // Why a purchase order needed approval (someone's spending limit) is the buyer's own business.
+    res.json({ purchaseOrders: rows.map((p) => ({ ...poView({ ...p, history: p.history.map((h) => (h.status === 'PENDING_APPROVAL' ? { ...h, note: null } : h)) }), order: p.order ? { number: p.order.number, status: p.order.status } : null })) });
   });
   app.get(`${base}/purchase-orders/:id`, can('b2b.view'), async (req, res) => {
     const po = await prisma.purchaseOrder.findUnique({ where: { id: uuid.parse(req.params.id) } });

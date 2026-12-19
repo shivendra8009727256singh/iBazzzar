@@ -78,13 +78,15 @@ test('every role can open every page of its area without errors', async ({ brows
     const customer = await register({ accountType: 'customer' });
     report.push(...(await sweep(await customer.ctx.newPage(), [...PUBLIC.slice(0, 3), ...ACCOUNT])).map((x) => `customer ${x}`));
 
-    // Business: owner, approver, buyer
+    // Business: owner, admin, approver, buyer, finance
     const owner = await register({ accountType: 'business', business: { legalName: `Role Check ${unique()} Private Limited`, businessType: 'PRIVATE_LIMITED', gstRegistered: false, contactPhone: phone(), address: postal } });
     const { rows: [org] } = await db.query(`SELECT m."organizationId" AS id FROM organization_members m WHERE m."userId" = $1`, [owner.id]);
     await db.query(`UPDATE organizations SET status = 'APPROVED' WHERE id = $1`, [org.id]);
     const approver = await member(`INSERT INTO organization_members ("organizationId", "userId", role) VALUES ($2, $1, 'APPROVER')`, [org.id]);
     const buyer = await member(`INSERT INTO organization_members ("organizationId", "userId", role) VALUES ($2, $1, 'BUYER')`, [org.id]);
-    for (const [name, p] of [['business owner', owner], ['business approver', approver], ['business buyer', buyer]]) {
+    const bizAdmin = await member(`INSERT INTO organization_members ("organizationId", "userId", role) VALUES ($2, $1, 'ADMIN')`, [org.id]);
+    const finance = await member(`INSERT INTO organization_members ("organizationId", "userId", role) VALUES ($2, $1, 'FINANCE')`, [org.id]);
+    for (const [name, p] of [['business admin', bizAdmin], ['business finance', finance], ['business owner', owner], ['business approver', approver], ['business buyer', buyer]]) {
       report.push(...(await sweep(await p.ctx.newPage(), BUSINESS)).map((x) => `${name} ${x}`));
     }
 

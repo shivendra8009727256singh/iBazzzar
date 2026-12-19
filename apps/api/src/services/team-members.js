@@ -3,16 +3,18 @@
 // (http/middleware.js leaves paused teams out of their memberships). The owner can't be paused.
 import { DomainError } from '../../../../packages/shared/src/index.js';
 import { audit, notify } from '../lib/audit.js';
+import { assertMayManage } from './org-limits.js';
 
 const where = (kind, teamId, userId) => (kind === 'store' ? { storeId_userId: { storeId: teamId, userId } } : { organizationId_userId: { organizationId: teamId, userId } });
 const table = (tx, kind) => (kind === 'store' ? tx.sellerMember : tx.organizationMember);
 const entity = (kind) => (kind === 'store' ? 'store' : 'organization');
 
 /** Pauses (`paused: true`) or resumes a member. Their open sessions stop working in the team at once; they are told. */
-export async function setPaused(tx, { kind, teamId, teamName, userId, actor, paused }) {
+export async function setPaused(tx, { kind, teamId, teamName, userId, actor, actorRole = 'OWNER', paused }) {
   if (userId === actor.id) throw new DomainError('You can’t pause yourself', 409);
   const member = await table(tx, kind).findUnique({ where: where(kind, teamId, userId) });
   if (!member || member.role === 'OWNER') throw new DomainError('Team member not found', 404);
+  if (kind === 'business') assertMayManage(actorRole, member.role);
   if (Boolean(member.pausedAt) === paused) return member;
   const updated = await table(tx, kind).update({ where: where(kind, teamId, userId), data: paused ? { pausedAt: new Date(), pausedBy: actor.id } : { pausedAt: null, pausedBy: null } });
   if (paused) await leaveActiveTeam(tx, { kind, teamId, userId });
@@ -24,8 +26,10 @@ export async function setPaused(tx, { kind, teamId, teamName, userId, actor, pau
 }
 
 /** Removes a member (never the owner). Their sessions stop working in the team at once; they are told. */
-export async function remove(tx, { kind, teamId, teamName, userId, actor }) {
+export async function remove(tx, { kind, teamId, teamName, userId, actor, actorRole = 'OWNER' }) {
   if (userId === actor.id) throw new DomainError('You can’t remove yourself. The owner stays with the team.', 409);
+  const member = await table(tx, kind).findUnique({ where: where(kind, teamId, userId) });
+  if (member && member.role !== 'OWNER' && kind === 'business') assertMayManage(actorRole, member.role);
   const { count } = await table(tx, kind).deleteMany({ where: { ...(kind === 'store' ? { storeId: teamId } : { organizationId: teamId }), userId, role: { not: 'OWNER' } } });
   if (!count) throw new DomainError('Team member not found', 404);
   await leaveActiveTeam(tx, { kind, teamId, userId });

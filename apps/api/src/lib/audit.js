@@ -64,8 +64,11 @@ export async function notifyStoreOwners(db, storeId, message, { permission } = {
   for (const { userId } of members) await notify(db, userId, message);
 }
 
-/** Notifies owners and approvers of a business account. */
-export async function notifyOrgApprovers(db, organizationId, message, { except } = {}) {
-  const people = await db.organizationMember.findMany({ where: { organizationId, role: { in: ['OWNER', 'APPROVER'] }, pausedAt: null }, select: { userId: true } });
+/** Notifies the people of a business account who can approve a purchase of `totalPaise` (any size when left out). */
+export async function notifyOrgApprovers(db, organizationId, message, { except, totalPaise = 0 } = {}) {
+  const people = await db.organizationMember.findMany({
+    where: { organizationId, role: { in: ['OWNER', 'ADMIN', 'APPROVER'] }, pausedAt: null, OR: [{ orderLimitPaise: null }, { orderLimitPaise: { gte: totalPaise } }] },
+    select: { userId: true },
+  });
   for (const { userId } of people) if (userId !== except) await notify(db, userId, message);
 }

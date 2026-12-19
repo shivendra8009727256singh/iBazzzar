@@ -7,6 +7,7 @@ import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
 import { addressLine, audit, changed } from '../lib/audit.js';
 import { loadListings } from '../services/catalog.js';
+import { assertMayManage } from '../services/org-limits.js';
 import * as finance from '../services/b2b-finance.js';
 
 const m = toPaise;
@@ -162,6 +163,8 @@ export function registerBusinessFinance(app, { prisma }) {
     const userId = uuid.parse(req.params.userId);
     const { departmentId } = z.object({ departmentId: uuid.nullable() }).parse(req.body);
     const before = await prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId } }, include: { department: { select: { name: true } } } });
+    // A fellow Admin's place is the owner's to change (an Admin may still pick their own department).
+    if (before && userId !== req.user.id && before.role !== 'OWNER') assertMayManage(req.orgRole, before.role);
     let name = null;
     if (departmentId) {
       const d = await prisma.orgDepartment.findUnique({ where: { id: departmentId } });

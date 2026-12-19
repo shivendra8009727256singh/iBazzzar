@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { inTeam } from '../lib/audit.js';
-import { DomainError, staffRoles, orgCan, storePermissionKeys, normalizeStorePermissions } from '../../../../packages/shared/src/index.js';
+import { DomainError, staffRoles, orgCan, orgPermissions, orgRoles, storePermissionKeys, normalizeStorePermissions } from '../../../../packages/shared/src/index.js';
 import { sha256 } from '../lib/security.js';
 import { isConnectionUnavailable } from '../lib/db.js';
 import { capabilitiesOf } from '../services/permissions.js';
@@ -115,7 +115,7 @@ export function withoutPausedTeams(user) {
 export function publicUser(user, session) {
   withoutPausedTeams(user);
   const roles = (user.roles ?? []).map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
-  const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role }));
+  const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role, roleName: orgRoles[m.role].name, permissions: orgPermissions[m.role] }));
   const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null, permissions: storeMemberPermissions(m) }));
   return {
     id: user.id, name: user.name, email: user.email, phone: user.phone, avatarUrl: user.avatarUrl ?? null, emailVerifiedAt: user.emailVerifiedAt,

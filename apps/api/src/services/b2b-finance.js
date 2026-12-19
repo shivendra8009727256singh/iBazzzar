@@ -212,7 +212,7 @@ export async function runB2bReminders(prisma, now = new Date()) {
     const sent = await prisma.$transaction(async (tx) => {
       if (!(await claim(tx, kind, o.id))) return false;
       await notifyCustomer(tx, o.userId, { kind: `b2b.${kind}`, title: text[0], body: text[1], link: '/business/credit' });
-      const leads = await tx.organizationMember.findMany({ where: { organizationId: o.organizationId, role: { in: ['OWNER', 'APPROVER'] }, userId: { not: o.userId }, pausedAt: null }, select: { userId: true } });
+      const leads = await tx.organizationMember.findMany({ where: { organizationId: o.organizationId, role: { in: ['OWNER', 'ADMIN', 'APPROVER', 'FINANCE'] }, userId: { not: o.userId }, pausedAt: null }, select: { userId: true } });
       for (const l of leads) await notify(tx, l.userId, { title: text[0], body: text[1], link: '/business/credit' });
       return true;
     });

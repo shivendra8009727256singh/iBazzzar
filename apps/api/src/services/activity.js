@@ -71,6 +71,7 @@ const BUSINESS = {
   'business.invitation-declined': ['team', '{x} turned down the invitation'],
   'business.invitation-revoked': ['team', 'Withdrew the invitation to {x}'],
   'organization.member-role': ['team', 'Changed the role of {x}'],
+  'organization.member-limits': ['team', 'Changed the spending limit of {x}'],
   'organization.member-paused': ['team', 'Paused {x}'],
   'organization.member-resumed': ['team', 'Resumed {x}'],
   'organization.member-removed': ['team', 'Removed {x} from the team'],
@@ -93,6 +94,7 @@ const FIELDS = {
   wholesaleEnabled: ['Wholesale', 'onoff'], codAllowed: ['Cash on delivery', 'onoff'], returnable: ['Returns', 'onoff'], tiers: ['Wholesale prices'], paused: ['Paused', 'yesno'],
   name: ['Name'], description: ['Description'], highlights: ['Highlights'], images: ['Photos', 'count'], hsnCode: ['HSN code'], attributes: ['Details'],
   onHand: ['Stock'], contactPhone: ['Phone'], codEnabled: ['Cash on delivery', 'onoff'], handlingDays: ['Days to dispatch'], pickupAddress: ['Pickup address'], address: ['Address'],
+  orderLimitPaise: ['Limit per order', 'limit'], monthlyLimitPaise: ['Limit per month', 'limit'],
   account: ['Bank account'], role: ['Role'], permissions: ['Can do', 'permissions'], discountBps: ['Discount', 'percent'], startsAt: ['Starts', 'date'], endsAt: ['Ends', 'date'], products: ['Products'],
   approvalThresholdPaise: ['Approval limit', 'money'], monthlyBudgetPaise: ['Monthly budget', 'money'], department: ['Department'],
   status: ['Status', 'status'], isDefault: ['Default address', 'yesno'], gstin: ['GSTIN'], label: ['Label'],
@@ -102,6 +104,7 @@ const readable = (s) => { const t = String(s).toLowerCase().replace(/[._-]+/g, '
 const permissionLabel = new Map(storePermissions.map((p) => [p.key, p.label]));
 
 function show(kind, v) {
+  if (kind === 'limit') return v === null || v === undefined ? 'No limit' : money(v);
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return '—';
   if (kind === 'money') return money(v);
   if (kind === 'percent') return `${Number(v) / 100}%`;

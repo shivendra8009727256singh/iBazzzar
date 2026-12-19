@@ -367,3 +367,17 @@ The owner of a store (**Team & roles → Activity log**) or business account (**
 - Purchase-order approve/reject routes are now written out one by one, so the role matrix test covers them too.
 - API: `GET /api/seller/activity`, `GET /api/business/activity` (`person`, `group`, `from`, `to`, `page`, `format=csv`). Migration `202612190001_team_activity` (`audit_logs.storeId`, `organizationId`, two indexes, tagging of earlier entries).
 - Tests: `tests/team-activity.test.js` (14), `tests/e2e/store-team.spec.js`.
+
+## Business roles and spending limits (team feature, phase 5) — 2026-12-19
+- **Roles** (`orgRoles`, `orgPermissions` in `packages/shared`): **Owner**; **Admin** (buys, approves, runs the team, departments and addresses); **Approver**; **Buyer**; **Finance** (sees orders, dues, statements and spending, gets payment reminders, can't buy). An Admin can't add, change, pause or remove the owner or another Admin, change their own role or limits, set the company's approval limit or read the activity log; those stay with the owner.
+- **Spending limits** per member (`services/org-limits.js`), both optional, none by default: **per order** and **per month** (India time).
+  - A quotation accepted above a limit becomes a purchase order that waits for approval, even under the company's automatic limit. Once approved, it can be ordered.
+  - A wholesale **cart** order above a limit is refused: it has no approval step. Personal orders don't count.
+  - The month counts orders that aren't cancelled plus approved purchase orders not ordered yet. The member's row is locked while checking, so two purchases at once can't both fit.
+  - The per-order limit is also the most an Approver or Admin can approve. Only people who can approve the amount are notified.
+  - Limits can be set when inviting (shown on the join page). Only the member and those who manage the team see them; sellers never see why a purchase needed approval.
+- Company approval limit ₹0 still means every purchase order needs approval. It doesn't apply to wholesale cart orders, as before; use member limits for those.
+- Fixed: the business overview sent the delivery address of teammates' orders to every member; a role without ordering rights could still place a wholesale cart order.
+- API: `POST /api/business/members` and `PATCH /api/business/members/:userId` take `role`, `orderLimitPaise`, `monthlyLimitPaise` (null removes). Migration `202612190002_business_roles` (additive).
+- **Deploying**: code from before this doesn't know the new roles and fails for anyone who has one. On a database shared with the live site, don't give anyone Admin or Finance until the new code is live there.
+- Tests: `tests/business-roles.test.js` (11), role matrix (now with Admin and Finance), `tests/e2e/team-invitations.spec.js`, `tests/e2e/role-pages.spec.js`.

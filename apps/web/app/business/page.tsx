@@ -6,17 +6,18 @@ import { api } from '@/lib/api';
 import type { Order } from '@/lib/types';
 import { formatDate, formatMoney } from '@/lib/format';
 import { OrderRow } from '@/components/order-bits';
+import { limitText, type Limits } from '@/components/spend-limits';
 import { CreditMeter, type CreditSnapshot } from '@/components/business-bits';
 import { Alert, Empty, PageHeader, Spinner, Stat, StatusBadge, ErrorState } from '@/components/ui';
 
 type Overview = {
   organization: { legalName: string; tradeName: string | null; status: string; gstin: string | null; approvalThresholdPaise: number; creditApproved: boolean; allowedTerms: string };
-  role: string;
+  role: string; roleName: string; permissions: string[]; myLimits: Limits;
   credit: CreditSnapshot;
   metrics: { activeRfqs: number; quotesWaiting: number; pendingApprovals: number; spendPaise: number };
   rfqs: { id: string; number: string; title: string; status: string; createdAt: string; items: number; sellers: number; quotes: number }[];
   purchaseOrders: { id: string; number: string; status: string; sellerName: string; totalPaise: number; createdAt: string }[];
-  orders: Order[];
+  orders: (Order & { mine: boolean })[];
 };
 
 export default function BusinessOverview() {
@@ -26,10 +27,13 @@ export default function BusinessOverview() {
   const o = data.organization;
   return (
     <>
-      <PageHeader eyebrow={`Business · ${data.role.toLowerCase()}`} title={o.tradeName || o.legalName} description={<>{o.gstin ? `GSTIN ${o.gstin} · ` : 'Not GST-registered · '}Auto-approve purchase orders up to {o.approvalThresholdPaise ? formatMoney(o.approvalThresholdPaise) : '—'}{o.creditApproved ? ` · Credit terms: ${o.allowedTerms.replace('_', ' ')}` : ''}</>}
-        actions={o.status === 'APPROVED' && <Link href="/business/rfqs/new" className="btn btn-primary"><Plus size={16} />Request a quote</Link>} />
+      <PageHeader eyebrow={`Business · you work here as ${data.roleName}`} title={o.tradeName || o.legalName} description={<>{o.gstin ? `GSTIN ${o.gstin} · ` : 'Not GST-registered · '}Auto-approve purchase orders up to {o.approvalThresholdPaise ? formatMoney(o.approvalThresholdPaise) : '—'}{o.creditApproved ? ` · Credit terms: ${o.allowedTerms.replace('_', ' ')}` : ''}</>}
+        actions={o.status === 'APPROVED' && data.permissions.includes('rfq.create') && <Link href="/business/rfqs/new" className="btn btn-primary"><Plus size={16} />Request a quote</Link>} />
       {o.status !== 'APPROVED' && <div className="mb-5"><Alert tone="warning" title="Verification in progress">Our team is reviewing your business details. You’ll be notified when quotations and wholesale checkout are enabled.</Alert></div>}
       {o.status === 'APPROVED' && <div className="mb-6"><CreditMeter credit={data.credit} compact /></div>}
+      {(data.myLimits.orderLimitPaise != null || data.myLimits.monthlyLimitPaise != null) && data.permissions.includes('po.checkout') && (
+        <p className="card card-pad text-sm mb-6"><strong>Your spending limit:</strong> {limitText(data.myLimits)}. Larger quotations need approval.</p>
+      )}
       <div className="grid gap-4 grid-cols-2 xl:grid-cols-4 mb-8">
         <Stat label="Open requests" value={data.metrics.activeRfqs} icon={<ClipboardList size={18} />} />
         <Stat label="Quotes to review" value={data.metrics.quotesWaiting} icon={<Hourglass size={18} />} tone="gold" />
@@ -49,7 +53,7 @@ export default function BusinessOverview() {
         </section>
       </div>
       <h2 className="text-lg mt-8 mb-3">Recent orders</h2>
-      {data.orders.length ? <div className="grid gap-3">{data.orders.map((x) => <OrderRow key={x.id} order={x} href={`/account/orders/${x.id}`} />)}</div> : <p className="text-muted">No business orders yet.</p>}
+      {data.orders.length ? <div className="grid gap-3">{data.orders.map((x) => <OrderRow key={x.id} order={x} href={x.mine ? `/account/orders/${x.id}` : '/business/orders'} />)}</div> : <p className="text-muted">No business orders yet.</p>}
     </>
   );
 }

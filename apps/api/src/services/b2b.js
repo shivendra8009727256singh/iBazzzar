@@ -7,6 +7,7 @@ import { nextNumber } from '../lib/sequence.js';
 import { loadListings, sellableListingWhere } from './catalog.js';
 import { createOrder, creditOutstanding } from './orders.js';
 import { assertNoOverdue } from './b2b-finance.js';
+import { mayApprove, overLimit } from './org-limits.js';
 
 export async function requireMembership(db, userId, organizationId, permission) {
   const m = organizationId && await db.organizationMember.findUnique({
@@ -118,7 +119,10 @@ async function lockQuotation(tx, quotationId, organizationId) {
   return q;
 }
 
-/** Accepting a quote freezes it into a purchase order. Small orders within the policy threshold are auto-approved. */
+/**
+ * Accepting a quote freezes it into a purchase order. Small orders within the policy threshold are auto-approved, unless
+ * they are above the buyer's own limits (services/org-limits.js).
+ */
 export async function acceptQuote(tx, { member, user, quotationId }) {
   const q = await lockQuotation(tx, quotationId, member.organizationId);
   const existing = await tx.purchaseOrder.findUnique({ where: { quotationId } });
@@ -129,7 +133,8 @@ export async function acceptQuote(tx, { member, user, quotationId }) {
   const policy = await tx.businessApprovalPolicy.findUnique({ where: { organizationId: org.id } });
   const total = toPaise(rev.totalPaise);
   const threshold = toPaise(policy?.thresholdPaise ?? 0);
-  const auto = threshold > 0 && total <= threshold;
+  const over = await overLimit(tx, { organizationId: org.id, userId: user.id, totalPaise: total });
+  const auto = threshold > 0 && total <= threshold && !over;
 
   const listings = await loadListings(tx, rev.items.map((i) => i.listingId));
   const items = rev.items.map((i) => {
@@ -143,7 +148,7 @@ export async function acceptQuote(tx, { member, user, quotationId }) {
       approvedBy: auto ? user.id : null, status: auto ? 'APPROVED' : 'PENDING_APPROVAL', paymentTerms: rev.paymentTerms,
       subtotalPaise: rev.subtotalPaise, taxPaise: rev.taxPaise, shippingPaise: rev.shippingPaise, totalPaise: rev.totalPaise,
       items, buyerSnapshot: { legalName: org.legalName, tradeName: org.tradeName, gstin: org.gstin, address: org.registeredAddress },
-      history: { create: [{ status: 'PENDING_APPROVAL', actorId: user.id }, ...(auto ? [{ status: 'APPROVED', note: 'Within the organisation’s auto-approval limit' }] : [])] },
+      history: { create: [{ status: 'PENDING_APPROVAL', actorId: user.id, note: over ? `Needs approval: ${over}` : null }, ...(auto ? [{ status: 'APPROVED', note: 'Within the organisation’s auto-approval limit' }] : [])] },
       ...(auto ? {} : { approvals: { create: { requestedBy: user.id } } }),
     },
   });
@@ -154,7 +159,7 @@ export async function acceptQuote(tx, { member, user, quotationId }) {
   await tx.rfq.update({ where: { id: q.request.rfqId }, data: { status: 'ACCEPTED' } });
   await audit(tx, { actorId: user.id, action: 'quote.accepted', entityType: 'quotation', entityId: q.id, metadata: { po: number, auto } });
   if (auto) await notifyStoreOwners(tx, q.storeId, { title: 'Purchase order received', body: `${number} awaits your confirmation.`, link: '/seller/purchase-orders' }, { permission: 'b2b.view' });
-  else await notifyOrgApprovers(tx, org.id, { title: 'Purchase order needs approval', body: `${number} for ${money(total)} is waiting for approval.`, link: '/business/purchase-orders' }, { except: user.id });
+  else await notifyOrgApprovers(tx, org.id, { title: 'Purchase order needs approval', body: `${number} for ${money(total)} is waiting for approval.`, link: '/business/purchase-orders' }, { except: user.id, totalPaise: total });
   return po;
 }
 
@@ -178,6 +183,7 @@ export async function decidePurchaseOrder(tx, { member, user, poId, decision, no
   if (!po || po.organizationId !== member.organizationId) throw new DomainError('Purchase order not found', 404);
   if (po.status !== 'PENDING_APPROVAL') throw new DomainError('This purchase order isn’t waiting for approval', 409);
   if (decision === 'APPROVED' && po.requestedBy === user.id && member.role !== 'OWNER') throw new DomainError('Another approver must approve your own request', 403);
+  if (decision === 'APPROVED' && !mayApprove(member, toPaise(po.totalPaise))) throw new DomainError(`You can approve purchase orders up to ${money(toPaise(member.orderLimitPaise))}. Ask the owner or an approver with a higher limit.`, 403);
   if (decision === 'REJECTED' && !note) throw new DomainError('Please give a reason for rejecting', 400);
   const updated = await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: decision, ...(decision === 'APPROVED' ? { approvedBy: user.id } : {}) } });
   await tx.purchaseOrderHistory.create({ data: { purchaseOrderId: po.id, status: decision, actorId: user.id, note: note ?? null } });

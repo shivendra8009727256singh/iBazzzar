@@ -33,9 +33,21 @@ export const capabilitiesFor = (roles) => [...new Set((Array.isArray(roles) ? ro
 
 /** Business team permissions. Approval rules are enforced server-side in the purchase-order service. */
 export const orgPermissions = {
-  OWNER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view'],
+  // policy.manage: the company's approval limit. With activity.view it stays with the owner, so an Admin can neither
+  // loosen the approval rule for themselves nor act unseen.
+  OWNER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view', 'policy.manage', 'activity.view'],
+  ADMIN: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view'],
   APPROVER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'orders.view'],
   BUYER: ['rfq.create', 'quote.decide', 'po.checkout', 'orders.view'],
+  FINANCE: ['orders.view'],
+};
+/** The roles someone can be given in a business account, in the order they are offered. */
+export const orgRoles = {
+  BUYER: { name: 'Buyer', description: 'Asks for quotations and places orders' },
+  APPROVER: { name: 'Approver', description: 'Buys, and approves other people’s purchase orders' },
+  FINANCE: { name: 'Finance', description: 'Sees orders, dues, statements and spending; gets payment reminders; can’t buy' },
+  ADMIN: { name: 'Admin', description: 'Buys and approves, and manages the team, departments and addresses' },
+  OWNER: { name: 'Owner', description: 'Everything, including the approval limit, Admins and the activity log' },
 };
 export const orgCan = (role, permission) => (orgPermissions[role] || []).includes(permission);
 

@@ -47,6 +47,7 @@ export default function BusinessLayout({ children }: { children: React.ReactNode
         if (!u.organizations.length) return <div className="card"><Empty icon={<Building2 size={26} />} title="Set up a business account" body="Get wholesale prices, request quotations and manage purchase orders with your team." action={<Link href="/business/register" className="btn btn-primary">Add business details</Link>} /></div>;
         const org = u.organizations.find((o) => o.id === u.activeOrganizationId) ?? u.organizations[0];
         if (org.status !== 'APPROVED' && pathname !== '/business') return <div className="card"><Empty icon={<Building2 size={26} />} title="Verification in progress" body={<>We’re reviewing <strong>{org.name}</strong>. Quotations and wholesale checkout open once it’s approved.</>} action={<StatusBadge status={org.status} />} /></div>;
+        if (pathname === '/business/rfqs/new' && !org.permissions?.includes('rfq.create')) return <><h1 className="sr-only">Not part of your role</h1><div className="card"><Empty icon={<Building2 size={26} />} title="This page isn’t part of your role" body={`You work here as ${org.roleName ?? 'a team member'}. Ask the account owner if you need access.`} /></div></>;
         return null;
       }}>
       <TeamScope id={user?.activeOrganizationId ?? null} area="business">{children}</TeamScope>

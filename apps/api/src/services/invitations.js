@@ -9,11 +9,12 @@
 //   • an account with a different email can't use it, so a forwarded link doesn't let a stranger in.
 // The invitation also waits in the person's account (My account → invitations), from an account whose email matches
 // and has been confirmed.
-import { DomainError, storePermissions } from '../../../../packages/shared/src/index.js';
+import { DomainError, money, orgRoles, storePermissions } from '../../../../packages/shared/src/index.js';
 import { audit, notify } from '../lib/audit.js';
 import { queueEmail } from '../lib/email.js';
 import { randomToken, sha256 } from '../lib/security.js';
 import { builtInRole } from './store-roles.js';
+import { assertMayManage, limitsOf } from './org-limits.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,7 +63,7 @@ async function lockTeam(tx, { organizationId, storeId }) {
  * Invites `email` to a team. Returns the pending invitation (an existing one for the same address is reused).
  * `role` is BUYER/APPROVER for a business, or the id of one of the store's roles for a store (`roleName` for the email).
  */
-export async function invite(tx, { organizationId = null, storeId = null, email, role, roleName = null, inviter }) {
+export async function invite(tx, { organizationId = null, storeId = null, email, role, roleName = null, limits = {}, inviter, inviterRole = 'OWNER' }) {
   const teamName = await lockTeam(tx, { organizationId, storeId });
   const address = email.trim().toLowerCase();
   if (address === inviter.email.toLowerCase()) throw new DomainError('You are already on this team', 409, { email: 'That’s your own email' });
@@ -81,7 +82,8 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
   const pending = await tx.teamInvitation.findFirst({ where: { ...team, email: address, status: 'PENDING', expiresAt: { gt: now } } });
   if (pending) {
     // Inviting the same address again sends a fresh link (and the role chosen now), unless one just went out.
-    const updated = pending.role !== role ? await tx.teamInvitation.update({ where: { id: pending.id }, data: { role } }) : pending;
+    if (organizationId) assertMayManage(inviterRole, pending.role);
+    const updated = pending.role !== role || Object.keys(limits).length ? await tx.teamInvitation.update({ where: { id: pending.id }, data: { role, ...limits } }) : pending;
     if (pending.sentAt && now - pending.sentAt < RESEND_AFTER_MS) return updated;
     // The same cap as "Send again", so inviting the address over and over can't be used to flood its inbox.
     if (pending.sends >= MAX_SENDS) throw new DomainError('This invitation has been sent many times. Withdraw it and check the email address.', 429);
@@ -92,7 +94,7 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
   }
 
   const invitation = await tx.teamInvitation.create({
-    data: { ...team, email: address, role, invitedBy: inviter.id, expiresAt: new Date(now.getTime() + INVITE_DAYS * 86_400_000), sends: 0 },
+    data: { ...team, ...limits, email: address, role, invitedBy: inviter.id, expiresAt: new Date(now.getTime() + INVITE_DAYS * 86_400_000), sends: 0 },
   });
   const sent = await sendLink(tx, invitation, { teamName, roleName, inviter, existingUserId: existingUser?.id });
   await audit(tx, { actorId: inviter.id, action: `${kindOf(invitation)}.invitation-sent`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: invitation.id, role }, organizationId, storeId });
@@ -110,7 +112,7 @@ async function sendLink(tx, inv, { teamName, roleName, inviter, existingUserId, 
     where: { id: inv.id },
     data: { tokenHash: sha256(token), sentAt: now, sends: { increment: 1 }, expiresAt: new Date(now.getTime() + INVITE_DAYS * 86_400_000) },
   });
-  const what = inv.organizationId ? `the ${teamName} business account as ${inv.role.toLowerCase()}` : `${teamName} as ${roleName ?? 'a team member'}`;
+  const what = inv.organizationId ? `the ${teamName} business account as ${orgRoles[inv.role]?.name ?? inv.role.toLowerCase()}` : `${teamName} as ${roleName ?? 'a team member'}`;
   if (existingUserId) await notify(tx, existingUserId, { title: 'Team invitation', body: `${inviter.name} invited you to join ${what}.`, link: '/account#invitations' });
   await queueEmail(tx, {
     to: inv.email, kind: 'team.invitation',
@@ -123,12 +125,13 @@ async function sendLink(tx, inv, { teamName, roleName, inviter, existingUserId, 
 }
 
 /** The team's owner sends the link again (a new link; the old one stops working). */
-export async function resend(tx, { id, organizationId = null, storeId = null, actor }) {
+export async function resend(tx, { id, organizationId = null, storeId = null, actor, actorRole = 'OWNER' }) {
   await tx.$queryRaw`SELECT id FROM team_invitations WHERE id = ${id}::uuid FOR UPDATE`;
   const inv = await tx.teamInvitation.findUnique({ where: { id } });
   const mine = inv && (organizationId ? inv.organizationId === organizationId : inv.storeId === storeId);
   if (!mine) throw new DomainError('Invitation not found', 404);
   if (inv.status !== 'PENDING') throw new DomainError('This invitation has already been answered or withdrawn', 409);
+  if (organizationId) assertMayManage(actorRole, inv.role);
   if (inv.sentAt && Date.now() - inv.sentAt.getTime() < RESEND_AFTER_MS) throw new DomainError('The invitation was sent a moment ago. Please wait a minute before sending it again.', 429);
   if (inv.sends >= MAX_SENDS) throw new DomainError('This invitation has been sent many times. Withdraw it and check the email address.', 429);
   const teamName = await lockTeam(tx, { organizationId: inv.organizationId, storeId: inv.storeId });
@@ -186,7 +189,7 @@ export async function accept(tx, { id, user }) {
 async function joinTeam(tx, inv, user) {
   if (inv.organizationId) {
     const existing = await tx.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: inv.organizationId, userId: user.id } } });
-    if (!existing) await tx.organizationMember.create({ data: { organizationId: inv.organizationId, userId: user.id, role: inv.role, addedBy: inv.invitedBy } });
+    if (!existing) await tx.organizationMember.create({ data: { organizationId: inv.organizationId, userId: user.id, role: inv.role, addedBy: inv.invitedBy, orderLimitPaise: inv.orderLimitPaise, monthlyLimitPaise: inv.monthlyLimitPaise } });
   } else {
     const existing = await tx.sellerMember.findUnique({ where: { storeId_userId: { storeId: inv.storeId, userId: user.id } } });
     if (!existing) {
@@ -206,7 +209,15 @@ async function joinTeam(tx, inv, user) {
 const BUSINESS_ROLE_CAN = {
   BUYER: ['Ask sellers for quotations', 'Accept quotations and raise purchase orders', 'Place approved orders', 'See the company’s orders'],
   APPROVER: ['Ask sellers for quotations', 'Accept quotations and raise purchase orders', 'Approve purchase orders above the company’s limit', 'Place approved orders', 'See the company’s orders'],
+  FINANCE: ['See the company’s orders', 'See dues, statements and spending', 'Get reminders before payments are due'],
+  ADMIN: ['Ask sellers for quotations and place orders', 'Approve other people’s purchase orders', 'Manage the team, departments and addresses', 'See the company’s orders, dues and spending'],
 };
+/** The limits an invitation comes with, for the join page. */
+function limitLines(inv) {
+  if (inv.role === 'FINANCE') return [];
+  const { orderLimitPaise, monthlyLimitPaise } = limitsOf(inv);
+  return [orderLimitPaise !== null ? `Spend up to ${money(orderLimitPaise)} per order without approval` : null, monthlyLimitPaise !== null ? `Spend up to ${money(monthlyLimitPaise)} a month without approval` : null].filter(Boolean);
+}
 
 /** The invitation behind a join link, locked for the rest of the transaction, or a 404 that reveals nothing. */
 async function lockByToken(tx, token) {
@@ -240,7 +251,7 @@ export async function linkView(db, token, viewer) {
   let role; let can;
   if (inv.organizationId) {
     role = inv.role.charAt(0) + inv.role.slice(1).toLowerCase();
-    can = BUSINESS_ROLE_CAN[inv.role] ?? [];
+    can = [...(BUSINESS_ROLE_CAN[inv.role] ?? []), ...limitLines(inv)];
   } else {
     const r = await invitedStoreRole(db, inv);
     role = r?.name ?? 'Team member';
@@ -305,11 +316,12 @@ export async function decline(tx, { id, user }) {
 }
 
 /** The team's owner withdraws a pending invitation. */
-export async function revoke(tx, { id, organizationId = null, storeId = null, actorId }) {
+export async function revoke(tx, { id, organizationId = null, storeId = null, actorId, actorRole = 'OWNER' }) {
   const inv = await tx.teamInvitation.findUnique({ where: { id } });
   const mine = inv && (organizationId ? inv.organizationId === organizationId : inv.storeId === storeId);
   if (!mine) throw new DomainError('Invitation not found', 404);
   if (inv.status !== 'PENDING') throw new DomainError('This invitation has already been answered', 409);
+  if (organizationId) assertMayManage(actorRole, inv.role);
   await tx.teamInvitation.update({ where: { id }, data: { status: 'REVOKED', respondedAt: new Date(), tokenHash: null } });
   await audit(tx, { actorId, action: `${kindOf(inv)}.invitation-revoked`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: id }, organizationId, storeId });
 }

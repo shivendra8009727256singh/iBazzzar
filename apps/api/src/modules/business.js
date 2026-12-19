@@ -1,6 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
-import { DomainError } from '../../../../packages/shared/src/index.js';
+import { DomainError, orgCan, orgPermissions, orgRoles } from '../../../../packages/shared/src/index.js';
 import { rfqSchema, messageSchema, poCheckoutSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
@@ -9,6 +9,7 @@ import { sendTeamActivity } from '../services/activity.js';
 import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
+import { assertMayManage, committedThisMonth, limitsOf, mayApprove } from '../services/org-limits.js';
 import * as teamMembers from '../services/team-members.js';
 import { creditSummary } from '../services/b2b-finance.js';
 import { processDocument, sendPrivateFile, MAX_DOCUMENT_BYTES } from '../services/media.js';
@@ -29,6 +30,10 @@ export const poView = (p) => ({
   createdAt: p.createdAt, history: p.history?.map((h) => ({ status: h.status, note: h.note, at: h.createdAt, actorId: h.actorId })) ?? [],
   order: p.order ? { id: p.order.id, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus, mine: undefined } : null,
 });
+
+/** A spending limit in paise; null removes it. */
+const limit = z.number().int().min(0).max(100_000_000_000).nullable();
+const memberRole = z.enum(['BUYER', 'APPROVER', 'FINANCE', 'ADMIN']);
 
 /** The name a business account goes by. */
 async function teamName(db, organizationId) {
@@ -58,15 +63,21 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       prisma.order.aggregate({ where: { organizationId: orgId, status: { not: 'CANCELLED' }, paymentStatus: { in: ['PAID', 'ON_TERMS'] } }, _sum: { totalPaise: true } }),
     ]);
     const credit = await creditSummary(prisma, orgId);
+    // Limits are between a member and the people who manage the team.
+    const manages = orgCan(req.orgRole, 'team.manage');
+    const used = await committedThisMonth(prisma, orgId, manages ? members.map((x) => x.userId) : [req.user.id]);
+    const limits = (x) => (manages || x.userId === req.user.id ? { ...limitsOf(x), usedThisMonthPaise: used.get(x.userId) } : {});
     res.json({
       credit: { creditApproved: credit.creditApproved, terms: credit.terms, limitPaise: credit.limitPaise, outstandingPaise: credit.outstandingPaise, availablePaise: credit.availablePaise, usedPercent: credit.usedPercent, overduePaise: credit.overduePaise, overdueCount: credit.overdueCount, dueSoonPaise: credit.dueSoonPaise, dueSoonCount: credit.dueSoonCount, nextDue: credit.nextDue },
       organization: { ...organization, creditLimitPaise: m(organization.creditLimitPaise), approvalThresholdPaise: m(policy?.thresholdPaise ?? 0) },
-      role: req.orgRole,
+      role: req.orgRole, roleName: orgRoles[req.orgRole].name, permissions: orgPermissions[req.orgRole],
+      myLimits: limits(members.find((x) => x.userId === req.user.id)),
       metrics: { activeRfqs, quotesWaiting, pendingApprovals, spendPaise: m(spend._sum.totalPaise ?? 0) },
-      members: members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, role: x.role, since: x.createdAt, departmentId: x.departmentId, lastActiveAt: x.lastActiveAt, pausedAt: x.pausedAt })),
+      members: members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, role: x.role, since: x.createdAt, departmentId: x.departmentId, lastActiveAt: x.lastActiveAt, pausedAt: x.pausedAt, ...limits(x) })),
       rfqs: rfqs.map((r) => ({ id: r.id, number: r.number, title: r.title, status: r.status, createdAt: r.createdAt, items: r._count.items, sellers: r._count.requests, quotes: r.requests.filter((q) => q.quotation && q.quotation.status !== 'REQUESTED').length })),
       purchaseOrders: pos.map((p) => poView({ ...p, store: stores.get(p.storeId) })),
-      orders: orders.map(customerOrder),
+      // As on the orders page: the delivery address only on your own orders.
+      orders: orders.map((x) => ({ ...customerOrder(x), address: x.userId === req.user.id ? x.shippingAddress : null, mine: x.userId === req.user.id })),
     });
   });
 
@@ -177,6 +188,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       prisma.purchaseOrder.count({ where }),
     ]);
     const stores = await storesOf(rows.map((p) => p.storeId));
+    const me = await member(req);
     const people = new Map((await prisma.user.findMany({ where: { id: { in: rows.flatMap((p) => [p.requestedBy, p.approvedBy].filter(Boolean)) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
     res.json({
       purchaseOrders: rows.map((p) => ({
@@ -184,8 +196,10 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
         requestedByName: people.get(p.requestedBy), approvedByName: p.approvedBy ? people.get(p.approvedBy) : null,
         // Teammates see that an order exists; only its owner sees the order link (address and payment are personal).
         order: p.order ? { id: p.order.userId === req.user.id ? p.order.id : null, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus } : null,
-        canApprove: p.status === 'PENDING_APPROVAL' && ['OWNER', 'APPROVER'].includes(req.orgRole) && (p.requestedBy !== req.user.id || req.orgRole === 'OWNER'),
-        canCheckout: p.status === 'CONFIRMED_BY_SELLER' && (p.requestedBy === req.user.id || req.orgRole === 'OWNER'),
+        canApprove: p.status === 'PENDING_APPROVAL' && orgCan(req.orgRole, 'po.approve') && (p.requestedBy !== req.user.id || req.orgRole === 'OWNER'),
+        // Too large for this person to approve (they may still reject it).
+        aboveMyLimit: p.status === 'PENDING_APPROVAL' && orgCan(req.orgRole, 'po.approve') && !mayApprove(me, m(p.totalPaise)),
+        canCheckout: p.status === 'CONFIRMED_BY_SELLER' && orgCan(req.orgRole, 'po.checkout') && (p.requestedBy === req.user.id || req.orgRole === 'OWNER'),
       })),
       total, page: paging.page, pages: Math.max(1, Math.ceil(total / paging.take)),
     });
@@ -229,8 +243,9 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   // unchecked account can't use the form to email strangers. The reply is the same whether or not the address has an
   // account.
   app.post('/api/business/members', requireBusiness('team.manage', { approved: true }), limits.write, async (req, res) => {
-    const body = z.object({ email: z.email().toLowerCase(), role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);
-    const invitation = await transaction(prisma, (tx) => invitations.invite(tx, { organizationId: req.organizationId, email: body.email, role: body.role, inviter: req.user }));
+    const { email, role, ...limits } = z.object({ email: z.email().toLowerCase(), role: memberRole, orderLimitPaise: limit.optional(), monthlyLimitPaise: limit.optional() }).parse(req.body);
+    assertMayManage(req.orgRole, role);
+    const invitation = await transaction(prisma, (tx) => invitations.invite(tx, { organizationId: req.organizationId, email, role, limits, inviter: req.user, inviterRole: req.orgRole }));
     res.status(201).json({ invitation: invitations.invitationView(invitation) });
   });
   app.get('/api/business/invitations', requireBusiness('team.manage'), async (req, res) => {
@@ -238,11 +253,11 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   });
   /** Sends the invitation's join link again (a new link; the old one stops working). */
   app.post('/api/business/invitations/:id/resend', requireBusiness('team.manage'), limits.write, async (req, res) => {
-    const inv = await transaction(prisma, (tx) => invitations.resend(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actor: req.user }));
+    const inv = await transaction(prisma, (tx) => invitations.resend(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actor: req.user, actorRole: req.orgRole }));
     res.json({ invitation: invitations.invitationView(inv) });
   });
   app.delete('/api/business/invitations/:id', requireBusiness('team.manage'), async (req, res) => {
-    await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actorId: req.user.id }));
+    await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), organizationId: req.organizationId, actorId: req.user.id, actorRole: req.orgRole }));
     res.json({ ok: true });
   });
   /** A buyer or approver leaves the business account they're working in. The owner can't leave their own company. */
@@ -256,35 +271,47 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     res.json({ ok: true });
   });
   app.patch('/api/business/members/:userId', requireBusiness('team.manage'), async (req, res) => {
-    const { role } = z.object({ role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);
+    const input = z.object({ role: memberRole, orderLimitPaise: limit, monthlyLimitPaise: limit }).partial().refine((x) => Object.keys(x).length, 'Nothing to change').parse(req.body);
     const userId = uuid.parse(req.params.userId);
-    if (userId === req.user.id) throw new DomainError('You can’t change your own role', 409);
+    if (userId === req.user.id) throw new DomainError('You can’t change your own role or limits', 409);
     await transaction(prisma, async (tx) => {
-      const row = await tx.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId } } });
+      const where = { organizationId_userId: { organizationId: req.organizationId, userId } };
+      await tx.$queryRaw`SELECT 1 AS ok FROM organization_members WHERE "organizationId" = ${req.organizationId}::uuid AND "userId" = ${userId}::uuid FOR UPDATE`;
+      const row = await tx.organizationMember.findUnique({ where });
       if (!row || row.role === 'OWNER') throw new DomainError('Member not found', 404);
-      if (row.role === role) return;
-      await tx.organizationMember.update({ where: { organizationId_userId: { organizationId: req.organizationId, userId } }, data: { role } });
-      await audit(tx, { actorId: req.user.id, action: 'organization.member-role', entityType: 'organization', entityId: req.organizationId, metadata: { userId, from: row.role, role } });
-      await notify(tx, userId, { title: 'Your role changed', body: `You are now ${role === 'APPROVER' ? 'an approver' : 'a buyer'} at ${await teamName(tx, req.organizationId)}.`, link: '/business' });
+      const { role = row.role, ...limits } = input;
+      assertMayManage(req.orgRole, row.role, role);
+      await tx.organizationMember.update({ where, data: { role, ...limits } });
+      const team = await teamName(tx, req.organizationId);
+      const entry = { actorId: req.user.id, entityType: 'organization', entityId: req.organizationId };
+      if (role !== row.role) {
+        await audit(tx, { ...entry, action: 'organization.member-role', metadata: { userId, from: row.role, role } });
+        await notify(tx, userId, { title: 'Your role changed', body: `You are now ${/^[AEIOU]/.test(orgRoles[role].name) ? 'an' : 'a'} ${orgRoles[role].name} at ${team}: ${orgRoles[role].description.toLowerCase()}.`, link: '/business' });
+      }
+      const changes = changed(limitsOf(row), limits);
+      if (changes.length) {
+        await audit(tx, { ...entry, action: 'organization.member-limits', metadata: { userId, changes } });
+        await notify(tx, userId, { title: 'Your spending limit changed', body: `${req.user.name} changed how much you can spend for ${team}.`, link: '/business' });
+      }
     });
     res.json({ ok: true });
   });
   /** What the team did, newest first (or as a CSV file): services/activity.js. */
-  app.get('/api/business/activity', requireBusiness('team.manage'), async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'business', teamId: req.organizationId }));
+  app.get('/api/business/activity', requireBusiness('activity.view'), async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'business', teamId: req.organizationId }));
   /** Pauses a buyer or approver (they keep their role but can't open the business account until resumed), or resumes them. */
   const setPaused = async (req, res, paused) => {
     const userId = uuid.parse(req.params.userId);
-    const m = await transaction(prisma, async (tx) => teamMembers.setPaused(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user, paused }));
+    const m = await transaction(prisma, async (tx) => teamMembers.setPaused(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user, actorRole: req.orgRole, paused }));
     res.json({ ok: true, pausedAt: m.pausedAt });
   };
   app.post('/api/business/members/:userId/pause', requireBusiness('team.manage'), async (req, res) => setPaused(req, res, true));
   app.post('/api/business/members/:userId/resume', requireBusiness('team.manage'), async (req, res) => setPaused(req, res, false));
   app.delete('/api/business/members/:userId', requireBusiness('team.manage'), async (req, res) => {
     const userId = uuid.parse(req.params.userId);
-    await transaction(prisma, async (tx) => teamMembers.remove(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user }));
+    await transaction(prisma, async (tx) => teamMembers.remove(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user, actorRole: req.orgRole }));
     res.json({ ok: true });
   });
-  app.patch('/api/business/settings', requireBusiness('settings.manage'), async (req, res) => {
+  app.patch('/api/business/settings', requireBusiness('policy.manage'), async (req, res) => {
     const { approvalThresholdPaise } = z.object({ approvalThresholdPaise: z.number().int().min(0).max(1_000_000_000) }).parse(req.body);
     const before = await prisma.businessApprovalPolicy.findUnique({ where: { organizationId: req.organizationId } });
     await prisma.businessApprovalPolicy.upsert({ where: { organizationId: req.organizationId }, create: { organizationId: req.organizationId, thresholdPaise: approvalThresholdPaise, updatedBy: req.user.id }, update: { thresholdPaise: approvalThresholdPaise, updatedBy: req.user.id } });

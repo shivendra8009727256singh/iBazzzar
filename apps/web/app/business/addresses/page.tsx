@@ -41,15 +41,15 @@ function Editor({ initial, onClose, onSaved }: { initial: Saved | null; onClose:
 
 export default function BusinessAddressesPage() {
   const { data, refetch } = useQuery({ queryKey: ['business-addresses'], queryFn: () => api<{ addresses: Saved[] }>('/business/addresses') });
-  const { data: me } = useQuery({ queryKey: ['business-overview'], queryFn: () => api<{ role: string }>('/business/overview') });
+  const { data: me } = useQuery({ queryKey: ['business-overview'], queryFn: () => api<{ permissions: string[] }>('/business/overview') });
   const [editing, setEditing] = useState<Saved | null | 'new'>(null);
   if (!data) return <Spinner />;
-  const owner = me?.role === 'OWNER';
+  const owner = !!me?.permissions.includes('settings.manage');
   return (
     <>
       <PageHeader eyebrow="Business" title="Addresses" description="Head office, warehouses and branches. A branch registered separately under GST can carry its own GSTIN, which then goes on the invoice."
         actions={owner && <Button onClick={() => setEditing('new')}><Plus size={16} />Add address</Button>} />
-      {!owner && <div className="mb-5"><Alert tone="info">Only the account owner can add or change addresses. Anyone on the team can use them at checkout.</Alert></div>}
+      {!owner && <div className="mb-5"><Alert tone="info">Only the owner or an Admin can add or change addresses. Anyone on the team can use them at checkout.</Alert></div>}
       {data.addresses.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {data.addresses.map((a) => (

@@ -106,7 +106,7 @@ beforeAll(async () => {
   await ctx.prisma.sellerMember.create({ data: { storeId, userId: sellerStaff.id, role: 'STAFF', storeRoleId: ordersRole.id } });
   actors.sellerStaff = { user: sellerStaff, kind: 'seller', role: 'STAFF', permissions: storeRoleDefaults.ORDERS.permissions };
   actors.bizOwner = { agent: biz.agent, kind: 'business', role: 'OWNER' };
-  for (const role of ['APPROVER', 'BUYER']) {
+  for (const role of ['ADMIN', 'APPROVER', 'BUYER', 'FINANCE']) {
     const u = await person(`biz-${role.toLowerCase()}`);
     await ctx.prisma.organizationMember.create({ data: { organizationId: orgId, userId: u.id, role } });
     actors[`biz${role[0]}${role.slice(1).toLowerCase()}`] = { user: u, kind: 'business', role };
@@ -159,7 +159,7 @@ describe('route guards', () => {
   });
 
   it('every role is admitted or refused exactly as its permissions say', async () => {
-    const order = ['guest', 'customer', 'SUPPORT', 'FINANCE', 'OPERATIONS', 'sellerStaff', 'sellerOwner', 'bizBuyer', 'bizApprover', 'bizOwner', 'ADMIN'];
+    const order = ['guest', 'customer', 'SUPPORT', 'FINANCE', 'OPERATIONS', 'sellerStaff', 'sellerOwner', 'bizFinance', 'bizBuyer', 'bizApprover', 'bizAdmin', 'bizOwner', 'ADMIN'];
     const mismatches = [];
     // Every route — public ones too — must never answer with a server error, whoever calls it with whatever ids.
     const crashes = [];

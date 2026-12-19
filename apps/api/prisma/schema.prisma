@@ -47,6 +47,8 @@ enum OrgRole {
   OWNER
   BUYER
   APPROVER
+  ADMIN
+  FINANCE
 }
 
 enum SellerRole {
@@ -470,6 +472,9 @@ model OrganizationMember {
   pausedBy       String?   @db.Uuid
   /// When they last worked in this team (updated at most every few minutes).
   lastActiveAt   DateTime? @db.Timestamptz(3)
+  /// Spending limits (services/org-limits.js). Null: no limit. Never set for the owner.
+  orderLimitPaise   Decimal? @db.Decimal(14, 0)
+  monthlyLimitPaise Decimal? @db.Decimal(14, 0)
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -540,6 +545,9 @@ model TeamInvitation {
   /// When the latest link was sent, and how many times it has been sent.
   sentAt         DateTime?        @db.Timestamptz(3)
   sends          Int              @default(1)
+  /// Business invitations: the spending limits the person starts with.
+  orderLimitPaise   Decimal?      @db.Decimal(14, 0)
+  monthlyLimitPaise Decimal?      @db.Decimal(14, 0)
   acceptedBy     String?          @db.Uuid
   expiresAt      DateTime         @db.Timestamptz(3)
   respondedAt    DateTime?        @db.Timestamptz(3)

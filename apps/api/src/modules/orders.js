@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import express from 'express';
-import { DomainError, indianStates } from '../../../../packages/shared/src/index.js';
+import { DomainError, indianStates, orgCan } from '../../../../packages/shared/src/index.js';
 import { checkoutSchema, addressSchema, addressPatchSchema, mobileSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireAuth, publicUser, SESSION_COOKIE, SESSION_DAYS, cookieOptions } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
@@ -10,6 +10,7 @@ import { pageParams } from '../lib/http.js';
 import { quote } from '../services/pricing.js';
 import * as orders from '../services/orders.js';
 import { getSetting } from '../services/settings.js';
+import { overLimit } from '../services/org-limits.js';
 import { publicQuote } from './cart.js';
 
 const money = (v) => toPaise(v);
@@ -78,6 +79,7 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
       const m = memberships.find((x) => x.organizationId === (shown || req.session?.activeOrganizationId)) ?? (shown ? null : memberships[0]);
       if (!m && shown) throw new DomainError('You no longer have access to this business account. Reload the page to continue.', 403);
       if (!m) throw new DomainError('Create a business account before wholesale checkout', 403);
+      if (!orgCan(m.role, 'po.checkout')) throw new DomainError('Your role in this business account doesn’t include ordering. Switch to Personal to buy for yourself.', 403);
       if (m.organization.status !== 'APPROVED') throw new DomainError('Your business account is awaiting verification', 403);
       organizationId = m.organizationId;
       // Wholesale cart orders count against the buyer's department, like purchase orders.
@@ -99,6 +101,9 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
       if (input.expectedTotalPaise != null && input.expectedTotalPaise !== q.totalPaise) {
         throw new DomainError('Prices in your cart changed. Please review the new total before placing your order.', 409, { quote: publicQuote(q) });
       }
+      // A cart order has no approval step, so it has to fit the buyer's own limits.
+      const over = organizationId ? await overLimit(tx, { organizationId, userId: user.id, totalPaise: q.totalPaise }) : null;
+      if (over) throw new DomainError(`This order is ${over}. Ask for a quotation instead, so it can be approved, or ask the account owner to raise your limit.`, 403);
       const created = await orders.createOrder(tx, {
         user, organizationId, departmentId, q, address: input.address, billingGstin: input.billingGstin, paymentMethod: input.paymentMethod,
         // Only a simulated online payment is demo money; COD, bank transfer and credit terms are real commitments.

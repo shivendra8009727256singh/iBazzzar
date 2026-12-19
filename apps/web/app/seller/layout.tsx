@@ -56,7 +56,7 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
         if (!u.stores.length) return <div className="card"><Empty icon={<Store size={26} />} title="Open your IBazzzar store" body="Apply with your store and tax details. We review applications before you can list products." action={<Link href="/seller/register" className="btn btn-primary">Apply to sell</Link>} /></div>;
         const store = u.stores.find((s) => s.id === u.activeStoreId) ?? u.stores[0];
         if (store.status !== 'APPROVED' && pathname !== '/seller') return <div className="card"><Empty icon={<Store size={26} />} title="Your application is under review" body="You’ll be able to list products once our team approves your store." /></div>;
-        if (current && !allowed(current.needs)) return <div className="card"><Empty icon={<Store size={26} />} title="This page isn’t part of your role" body={`You work here as ${store.roleName ?? 'a team member'}. Ask the store owner if you need access.`} /></div>;
+        if (current && !allowed(current.needs)) return <><h1 className="sr-only">Not part of your role</h1><div className="card"><Empty icon={<Store size={26} />} title="This page isn’t part of your role" body={`You work here as ${store.roleName ?? 'a team member'}. Ask the store owner if you need access.`} /></div></>;
         return null;
       }}>
       <TeamScope id={user?.activeStoreId ?? null} area="seller">{children}</TeamScope>
