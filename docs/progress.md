@@ -381,3 +381,16 @@ The owner of a store (**Team & roles → Activity log**) or business account (**
 - API: `POST /api/business/members` and `PATCH /api/business/members/:userId` take `role`, `orderLimitPaise`, `monthlyLimitPaise` (null removes). Migration `202612190002_business_roles` (additive).
 - **Deploying**: code from before this doesn't know the new roles and fails for anyone who has one. On a database shared with the live site, don't give anyone Admin or Finance until the new code is live there.
 - Tests: `tests/business-roles.test.js` (11), role matrix (now with Admin and Finance), `tests/e2e/team-invitations.spec.js`, `tests/e2e/role-pages.spec.js`.
+
+## Inviting IBazzzar's staff by email (team feature, phase 6) — 2026-12-19
+The Admin invites people to Operations, Finance or Support from **Staff and permissions** (`/admin/staff`), instead of asking them to sign up as a shopper and then granting roles from their customer page (which still works).
+
+- **Stricter than store invitations**, because staff see customers' details and move money (`services/staff-invitations.js`, its own table and link `/join/staff/<token>`):
+  - only the Admin sends, resends or withdraws; the **Admin role can't be offered** (the API and the database refuse it);
+  - the link works for **3 days**, once, for the invited email only; at most once a minute and 10 times in all; it ends if its sender is no longer the Admin;
+  - **the link never opens the console.** Accepting gives the roles and ends every session of the account; the person then signs in with their password and the emailed code. A leaked link is useless without the inbox.
+- Someone new creates their account on the page; someone with an account signs in and accepts; a different account is asked to sign out; "Not for me" declines and the Admin is told.
+- **Staff list**: on the staff since, last active, Change roles, Remove. People are now told by email and notification when their staff roles change or end; saving the same roles no longer signs them out.
+- The "create account" form is shared with the store/business join page (`components/join-account-form.tsx`), which now also says what to do if the account came from a guest order (use Forgot password).
+- API: `POST /api/admin/staff/invitations`, `POST /api/admin/staff/invitations/:id/resend`, `DELETE /api/admin/staff/invitations/:id`, `GET /api/staff-invitations/:token` and `POST …/join|accept|decline`. Migration `202612200001_staff_invitations` (a new table only).
+- Tests: `tests/staff-invitations.test.js`, `tests/e2e/staff-invite.spec.js`.

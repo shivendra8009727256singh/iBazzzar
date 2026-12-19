@@ -8,6 +8,7 @@ import { api, patch, post, put } from '@/lib/api';
 import { formatDate, formatDateTime, formatMoney, label, pct, PAYMENT_TEXT, rupeesToPaise } from '@/lib/format';
 import { DailyBars, Meter } from '../charts';
 import { Alert, Badge, Button, ConfirmButton, Field, Input, Select, Stat, StatusBadge, Checkbox, Textarea } from '../ui';
+import { StaffPeople } from './staff';
 import { ActionButton, DataTable, Drawer, KV, Loadable, MiniStats, NotesPanel, Panel, Section, SummaryCards, TabPills, Table, Timeline, attempt, useAdminTable, useOpenParam, useSummary, type CardDef, type Column, type ListResponse } from './kit';
 
 /** Status cards shared by sellers and business accounts (both use the approval workflow). */
@@ -192,17 +193,14 @@ function CustomerDrawer({ id, can, onClose }: { id: string; can: Can; onClose: (
 
 // ───────────── Staff roles and permissions ─────────────
 export function StaffRoles({ isAdmin }: { isAdmin: boolean }) {
-  const staff = useQuery({ queryKey: ['admin', 'staff'], queryFn: () => api<{ staff: { id: string; name: string; email: string; status: string; roles: string[] }[]; roles: { id: string; label: string; description: string }[] }>('/admin/staff') });
   const perms = useQuery({ queryKey: ['admin', 'permissions'], queryFn: () => api<{ matrix: Record<string, string[]>; roles: { id: string; label: string }[]; capabilities: { id: string; label: string }[] }>('/admin/permissions') });
   const [draft, setDraft] = useState<Record<string, string[]> | null>(null);
   const matrix = draft ?? perms.data?.matrix;
   const toggle = (role: string, cap: string) => { if (!matrix) return; const has = matrix[role].includes(cap); setDraft({ ...matrix, [role]: has ? matrix[role].filter((c) => c !== cap) : [...matrix[role], cap] }); };
   return (
-    <Section title="Staff and permissions" description="Grant Operations, Finance or Support from a person’s page. Nobody can be made Admin from the console, and role changes sign the person out.">
+    <Section title="Staff and permissions" description="Invite people to Operations, Finance or Support by email, and change or end their access. Nobody can be made Admin from the console.">
       <div className="grid gap-6">
-        <Loadable query={staff}>{(d) => (
-          <Table head={['Staff member', 'Roles', 'Status']} empty={!d.staff.length}>{d.staff.map((s) => <tr key={s.id}><td><Link href={`/admin/customers?open=${s.id}`} className="font-semibold hover:underline">{s.name}</Link><p className="text-xs text-muted">{s.email}</p></td><td><span className="flex flex-wrap gap-1">{s.roles.map((r) => <Badge key={r} tone="gold">{label(r)}</Badge>)}</span></td><td><StatusBadge status={s.status} /></td></tr>)}</Table>
-        )}</Loadable>
+        <StaffPeople />
         <Loadable query={perms}>{(d) => matrix && (
           <section className="card card-pad">
             <div className="flex flex-wrap justify-between gap-3 mb-4">

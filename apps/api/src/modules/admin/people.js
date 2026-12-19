@@ -8,6 +8,8 @@ import { audit, notify, notifyStoreOwners } from '../../lib/audit.js';
 import { ilike } from '../../lib/http.js';
 import { listParams, sendList, bulkInput } from '../../lib/admin-list.js';
 import { EDITABLE_ROLES, CAPABILITY_LABELS, permissionMatrix, invalidatePermissions } from '../../services/permissions.js';
+import { inviteStaff, pendingStaff, resendStaff, staffInvitationView, withdrawStaff } from '../../services/staff-invitations.js';
+import { notifyCustomer } from '../../lib/email.js';
 import { creditOutstanding } from '../../services/orders.js';
 import { creditSummary } from '../../services/b2b-finance.js';
 
@@ -20,7 +22,7 @@ export async function notesFor(prisma, entityType, entityId) {
   return prisma.adminNote.findMany({ where: { entityType, entityId: String(entityId) }, orderBy: { createdAt: 'desc' }, take: 50 });
 }
 
-export function registerAdminPeople(app, { prisma }) {
+export function registerAdminPeople(app, { prisma, limits }) {
   app.get('/api/admin/meta', (req, res) => {
     if (!req.user) throw new DomainError('Please sign in to continue', 401);
     if (!req.staffRoles.length) throw new DomainError('Staff access required', 403);
@@ -185,23 +187,50 @@ export function registerAdminPeople(app, { prisma }) {
       const target = await tx.user.findUnique({ where: { id }, include: { roles: true } });
       if (!target) throw new DomainError('User not found', 404);
       if (isAdminUser(target)) throw new DomainError('The Admin account can’t be changed from the console', 403);
+      const before = EDITABLE_ROLES.filter((r) => target.roles.some((x) => x.role === r));
+      const after = EDITABLE_ROLES.filter((r) => roles.includes(r));
+      if (before.join() === after.join()) return;
       await tx.userRole.deleteMany({ where: { userId: id } });
       if (roles.length) await tx.userRole.createMany({ data: roles.map((role) => ({ userId: id, role, grantedBy: req.user.id })) });
       await tx.session.deleteMany({ where: { userId: id } });
-      await audit(tx, { actorId: req.user.id, action: 'user.roles-changed', entityType: 'user', entityId: id, metadata: { roles } });
+      await audit(tx, { actorId: req.user.id, action: 'user.roles-changed', entityType: 'user', entityId: id, metadata: { roles: after, before } });
+      const labels = after.map((r) => staffRoles[r].label).join(' and ');
+      await notifyCustomer(tx, id, after.length
+        ? { kind: 'staff.roles-changed', title: 'Your IBazzzar staff roles changed', body: `You now work as ${labels}. Please sign in again. If you didn’t expect this, tell the Admin.` }
+        : { kind: 'staff.roles-changed', title: 'Your IBazzzar staff access has ended', body: 'You can no longer open the staff console. Your own IBazzzar account stays as it is.' });
     });
     res.json({ ok: true, roles });
   });
 
+  /** Staff with their roles, when they were last here, and invitations waiting. */
   app.get('/api/admin/staff', requireStaff('staff.manage'), async (_req, res) => {
-    const rows = await prisma.userRole.findMany({ include: { user: { select: { id: true, name: true, email: true, status: true, createdAt: true } } }, orderBy: { createdAt: 'asc' } });
-    const byUser = new Map();
-    for (const r of rows) {
-      const entry = byUser.get(r.userId) ?? { ...r.user, roles: [] };
-      entry.roles.push(r.role);
-      byUser.set(r.userId, entry);
-    }
-    res.json({ staff: [...byUser.values()], roles: EDITABLE_ROLES.map((id) => ({ id, ...staffRoles[id] })) });
+    const rows = await prisma.user.findMany({ where: { roles: { some: {} } }, select: { id: true, name: true, email: true, status: true, avatarUrl: true, roles: { orderBy: { createdAt: 'asc' } } } });
+    const ids = rows.map((u) => u.id);
+    // Signing out removes the session, so the last sign-in in the audit log covers people who are signed out now.
+    const [sessions, signIns, invitations] = await Promise.all([
+      prisma.session.groupBy({ by: ['userId'], where: { userId: { in: ids } }, _max: { lastSeenAt: true } }),
+      prisma.auditLog.groupBy({ by: ['actorId'], where: { actorId: { in: ids }, action: { in: ['user.signed-in', 'admin.signed-in'] } }, _max: { createdAt: true } }),
+      pendingStaff(prisma),
+    ]);
+    const seen = new Map(signIns.map((x) => [x.actorId, x._max.createdAt]));
+    for (const x of sessions) if (!seen.get(x.userId) || x._max.lastSeenAt > seen.get(x.userId)) seen.set(x.userId, x._max.lastSeenAt);
+    const staff = rows.map((u) => ({ ...u, roles: u.roles.map((r) => r.role), since: u.roles[0].createdAt, lastActiveAt: seen.get(u.id) ?? null }))
+      .sort((x, y) => Number(y.roles.includes('ADMIN')) - Number(x.roles.includes('ADMIN')) || x.since - y.since);
+    res.json({ staff, invitations, roles: EDITABLE_ROLES.map((id) => ({ id, ...staffRoles[id] })) });
+  });
+  // Inviting someone (services/staff-invitations.js). The Admin role isn't among the choices.
+  app.post('/api/admin/staff/invitations', requireStaff('staff.manage'), limits.write, async (req, res) => {
+    const { email, roles } = z.object({ email: z.email().toLowerCase(), roles: z.array(z.enum(EDITABLE_ROLES, { message: 'The Admin role can’t be given by invitation' })).min(1, 'Choose at least one role').max(3) }).parse(req.body);
+    const inv = await transaction(prisma, (tx) => inviteStaff(tx, { email, roles, inviter: req.user }));
+    res.status(201).json({ invitation: staffInvitationView(inv) });
+  });
+  app.post('/api/admin/staff/invitations/:id/resend', requireStaff('staff.manage'), limits.write, async (req, res) => {
+    const inv = await transaction(prisma, (tx) => resendStaff(tx, { id: uuid.parse(req.params.id), inviter: req.user }));
+    res.json({ invitation: staffInvitationView(inv) });
+  });
+  app.delete('/api/admin/staff/invitations/:id', requireStaff('staff.manage'), async (req, res) => {
+    await transaction(prisma, (tx) => withdrawStaff(tx, { id: uuid.parse(req.params.id), actorId: req.user.id }));
+    res.json({ ok: true });
   });
 
   // ───────────── Permissions (Admin only) ─────────────

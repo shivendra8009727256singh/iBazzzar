@@ -4,6 +4,7 @@ import {
   accountRegisterSchema, loginSchema, passwordChangeSchema, passwordResetSchema, contextSchema,
   businessProfileSchema, sellerProfileSchema, invitationJoinSchema,
 } from '../../../../packages/validation/src/index.js';
+import * as staffInvitations from '../services/staff-invitations.js';
 import * as invitations from '../services/invitations.js';
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { hashPassword, verifyPassword, sha256, randomToken, DUMMY_HASH } from '../lib/security.js';
@@ -526,6 +527,28 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
   /** Turns the invitation down. The owner is told. */
   app.post('/api/invitations/:token/decline', limits.auth, async (req, res) => {
     await transaction(prisma, (tx) => invitations.declineByToken(tx, { token: String(req.params.token) }));
+    res.json({ ok: true });
+  });
+
+  // ───────────── Invitations to IBazzzar's staff ─────────────
+  // None of these signs anyone in: after accepting, the person signs in with their password and the emailed code.
+  app.get('/api/staff-invitations/:token', limits.auth, async (req, res) => {
+    res.json({ invitation: await transaction(prisma, (tx) => staffInvitations.staffLinkView(tx, String(req.params.token), req.user)) });
+  });
+  app.post('/api/staff-invitations/:token/accept', limits.auth, requireAuth, async (req, res) => {
+    await transaction(prisma, (tx) => staffInvitations.acceptStaff(tx, { token: String(req.params.token), user: req.user }));
+    res.clearCookie(SESSION_COOKIE, { ...cookieOptions(config), maxAge: undefined });
+    res.json({ ok: true });
+  });
+  app.post('/api/staff-invitations/:token/join', limits.register, async (req, res) => {
+    if (req.user) throw new DomainError('You’re signed in to an account. Sign out first, or accept with the account this invitation is for.', 409, { state: 'SIGNED_IN' });
+    const input = invitationJoinSchema.parse(req.body);
+    const passwordHash = await hashPassword(input.password);
+    await transaction(prisma, (tx) => staffInvitations.joinStaffWithNewAccount(tx, { token: String(req.params.token), input, passwordHash, ip: req.ip }));
+    res.status(201).json({ ok: true });
+  });
+  app.post('/api/staff-invitations/:token/decline', limits.auth, async (req, res) => {
+    await transaction(prisma, (tx) => staffInvitations.declineStaff(tx, { token: String(req.params.token) }));
     res.json({ ok: true });
   });
 
