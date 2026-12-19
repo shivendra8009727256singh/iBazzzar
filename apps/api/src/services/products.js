@@ -1,6 +1,6 @@
 // Seller product writes. New catalogue products and new offers go to moderation; price and stock changes don't.
 import { DomainError } from '../../../../packages/shared/src/index.js';
-import { audit } from '../lib/audit.js';
+import { audit, changed } from '../lib/audit.js';
 import { slugify } from '../lib/http.js';
 import { randomToken } from '../lib/security.js';
 import { assertNoRiseDuringDeal } from './deals.js';
@@ -107,6 +107,9 @@ export async function createOffer(tx, { storeId, actorId, input }) {
   return listing;
 }
 
+/** Wholesale prices as text for the activity log: ["10+ at ₹90"]. */
+const tierText = (tiers) => [...tiers].sort((a, b) => a.minQty - b.minQty).map((t) => `${t.minQty}+ at ₹${(Number(t.pricePaise) / 100).toLocaleString('en-IN')}`);
+
 /** Commercial terms. Changing them doesn't need moderation, but price can't exceed MRP and tiers must stay below price. */
 export async function updateListing(tx, { storeId, actorId, listingId, input }) {
   const listing = await tx.sellerListing.findUnique({ where: { id: listingId }, include: { tiers: true } });
@@ -137,13 +140,18 @@ export async function updateListing(tx, { storeId, actorId, listingId, input }) 
     await tx.priceTier.deleteMany({ where: { listingId } });
     await tx.priceTier.createMany({ data: input.tiers.map((t) => ({ listingId, minQty: t.minQty, pricePaise: t.pricePaise })) });
   }
-  await audit(tx, { actorId, action: 'listing.updated', entityType: 'listing', entityId: listingId, metadata: { fields: Object.keys(input) } });
+  await audit(tx, { actorId, action: 'listing.updated', entityType: 'listing', entityId: listingId, metadata: { fields: Object.keys(input), changes: changed(
+    { ...listing, paused: listing.status === 'PAUSED', tiers: tierText(listing.tiers) },
+    { ...rest, ...(input.tiers ? { tiers: tierText(input.tiers) } : {}), ...(paused !== undefined && listing.status !== updated.status ? { paused: updated.status === 'PAUSED' } : {}) },
+  ) } });
   return updated;
 }
 
+const attributeText = (a) => Object.entries(a).map(([k, v]) => `${k}: ${v}`).sort();
+
 /** Product page content. Only the store that created the product may edit it, and edits go back to moderation. */
 export async function updateContent(tx, { storeId, actorId, productId, input }) {
-  const product = await tx.catalogProduct.findUnique({ where: { id: productId }, include: { brand: true, category: true, variants: true, attributes: { include: { attribute: true } } } });
+  const product = await tx.catalogProduct.findUnique({ where: { id: productId }, include: { brand: true, category: true, variants: true, media: { orderBy: { sortOrder: 'asc' } }, attributes: { include: { attribute: true } } } });
   if (!product || product.createdByStoreId !== storeId) throw new DomainError('Product not found', 404);
   if (product.status === 'REJECTED') throw new DomainError('This product was rejected. Add it again as a new product if you can fix the reason given.', 409);
   const platform = await isPlatformStore(tx, storeId);
@@ -165,6 +173,9 @@ export async function updateContent(tx, { storeId, actorId, productId, input }) 
   if (!platform) {
     await tx.sellerListing.updateMany({ where: { storeId, status: 'CHANGES_REQUESTED', variant: { catalogProductId: productId } }, data: { status: 'PENDING', moderationNote: null } });
   }
-  await audit(tx, { actorId, action: 'product.edited', entityType: 'catalog_product', entityId: productId, metadata: { fields: Object.keys(input) } });
+  await audit(tx, { actorId, action: 'product.edited', entityType: 'catalog_product', entityId: productId, metadata: { fields: Object.keys(input), changes: changed(
+    { ...product, images: product.media.map((x) => x.url), attributes: attributeText(Object.fromEntries(product.attributes.map((a) => [a.attribute.name, a.value]))) },
+    { ...input, ...(input.attributes ? { attributes: attributeText(input.attributes) } : {}) },
+  ) } });
   return updated;
 }

@@ -145,7 +145,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
     note: { COD: 'Cash on delivery', CREDIT_TERMS: 'Approved payment terms', BANK_TRANSFER: 'Awaiting bank transfer', ONLINE: null }[paymentMethod],
     actorId: user.id,
   });
-  await audit(tx, { actorId: user.id, action: 'order.created', entityType: 'order', entityId: order.id, metadata: { number, totalPaise: q.totalPaise, paymentMethod } });
+  await audit(tx, { actorId: user.id, action: 'order.created', entityType: 'order', entityId: order.id, metadata: { number, totalPaise: q.totalPaise, paymentMethod }, organizationId: order.organizationId });
   if (immediate) await announceConfirmed(tx, order);
   return order;
 }
@@ -411,7 +411,7 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
     kind: 'order.cancelled', title: 'Order cancelled', link: `/account/orders/${orderId}`,
     body: `Order ${order.number} has been cancelled.${isPaidOnline(order) ? ' Your refund has been initiated; banks usually take 5–7 working days to show it.' : ''}`,
   });
-  await audit(tx, { actorId: ownerId, action: 'order.cancelled.customer', entityType: 'order', entityId: orderId, metadata: { reason: reason ?? null, refunded: isPaidOnline(order) } });
+  await audit(tx, { actorId: ownerId, action: 'order.cancelled.customer', entityType: 'order', entityId: orderId, metadata: { reason: reason ?? null, refunded: isPaidOnline(order) }, organizationId: order.organizationId });
   return tx.order.findUnique({ where: { id: orderId } });
 }
 

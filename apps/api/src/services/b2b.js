@@ -104,6 +104,7 @@ export async function postMessage(tx, { rfqId, storeId, author, side, body }) {
   const message = await tx.rfqMessage.create({ data: { rfqId, storeId, authorId: author.id, authorSide: side, body } });
   if (side === 'BUYER') await notifyStoreOwners(tx, storeId, { title: 'Buyer replied', body: request.rfq.title, link: '/seller/rfqs' }, { permission: 'b2b.view' });
   else await notify(tx, request.rfq.userId, { title: 'Seller replied', body: request.rfq.title, link: `/business/rfqs/${rfqId}` });
+  await audit(tx, { actorId: author.id, action: 'quote.message-sent', entityType: 'rfq', entityId: rfqId });
   return message;
 }
 

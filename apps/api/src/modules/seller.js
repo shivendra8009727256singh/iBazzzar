@@ -7,7 +7,8 @@ import {
 } from '../../../../packages/validation/src/index.js';
 import { requireSeller, storeCan } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit, notify } from '../lib/audit.js';
+import { addressLine, audit, changed, notify } from '../lib/audit.js';
+import { sendTeamActivity } from '../services/activity.js';
 import { encrypt } from '../lib/security.js';
 import { pageParams, ilike } from '../lib/http.js';
 import { processImage, sendPrivateFile, MAX_IMAGE_BYTES } from '../services/media.js';
@@ -136,12 +137,15 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     }).partial().parse(req.body);
     const store = await transaction(prisma, async (tx) => {
       const data = { ...input };
+      const before = await tx.sellerStore.findUnique({ where: { id: req.storeId } });
       if (input.pickupAddress) {
         data.stateCode = assertStateCode(input.pickupAddress.state);
         await tx.warehouse.updateMany({ where: { storeId: req.storeId, isDefault: true }, data: { address: input.pickupAddress, pincode: input.pickupAddress.pincode } });
       }
       const s = await tx.sellerStore.update({ where: { id: req.storeId }, data, include: { primaryCategory: true, payoutAccount: true } });
-      await audit(tx, { actorId: req.user.id, action: 'store.updated', entityType: 'store', entityId: req.storeId, metadata: { fields: Object.keys(input) } });
+      await audit(tx, { actorId: req.user.id, action: 'store.updated', entityType: 'store', entityId: req.storeId, metadata: { fields: Object.keys(input), changes: changed(
+        { ...before, pickupAddress: addressLine(before.pickupAddress) }, { ...input, ...(input.pickupAddress ? { pickupAddress: addressLine(input.pickupAddress) } : {}) },
+      ) } });
       return s;
     });
     res.json({ store: storeView(store, req.sellerRole) });
@@ -150,8 +154,11 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   app.put(`${base}/payout-account`, sellerOnly, owner, async (req, res) => {
     const input = payoutAccountSchema.parse(req.body);
     const data = { accountHolder: input.accountHolder, accountNumberEnc: encrypt(input.accountNumber, config.encryptionKey), accountLast4: input.accountNumber.slice(-4), ifsc: input.ifsc, bankName: input.bankName ?? null, verified: false };
+    const before = await prisma.sellerPayoutAccount.findUnique({ where: { storeId: req.storeId } });
+    // Only the last four digits ever reach the log.
+    const account = (a) => (a ? `${a.accountHolder}, ending ${a.accountLast4}, ${a.ifsc}` : null);
     await prisma.sellerPayoutAccount.upsert({ where: { storeId: req.storeId }, create: { storeId: req.storeId, ...data }, update: data });
-    await audit(prisma, { actorId: req.user.id, action: 'store.payout-account-updated', entityType: 'store', entityId: req.storeId, metadata: { last4: data.accountLast4 } });
+    await audit(prisma, { actorId: req.user.id, action: 'store.payout-account-updated', entityType: 'store', entityId: req.storeId, metadata: { last4: data.accountLast4, changes: changed({ account: account(before) }, { account: account(data) }) } });
     res.json({ payoutAccount: { accountHolder: data.accountHolder, accountLast4: data.accountLast4, ifsc: data.ifsc, bankName: data.bankName, verified: false } });
   });
 
@@ -234,7 +241,9 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     const out = await transaction(prisma, async (tx) => {
       const l = await tx.sellerListing.findUnique({ where: { id }, select: { storeId: true } });
       if (!l || l.storeId !== req.storeId) throw new DomainError('Listing not found', 404);
-      return inventory.adjust(tx, id, input.delta, input.reason, req.user.id, input.note);
+      const after = await inventory.adjust(tx, id, input.delta, input.reason, req.user.id, input.note);
+      await audit(tx, { actorId: req.user.id, action: 'stock.adjusted', entityType: 'listing', entityId: id, metadata: { note: input.note ?? null, changes: changed({ onHand: after.onHand - input.delta }, { onHand: after.onHand }) } });
+      return after;
     });
     res.json({ stock: { onHand: out.onHand, reserved: out.reserved, available: out.onHand - out.reserved } });
   });
@@ -291,7 +300,11 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   }));
   app.post(`${base}/shipments/:id/events`, can('orders.fulfil'), async (req, res) => {
     const input = trackingUpdateSchema.parse(req.body);
-    const shipment = await transaction(prisma, (tx) => orders.addTrackingEvent(tx, uuid.parse(req.params.id), { storeId: req.storeId, actorId: req.user.id, ...input, source: 'SELLER', flow: shipmentFlow }));
+    const shipment = await transaction(prisma, async (tx) => {
+      const done = await orders.addTrackingEvent(tx, uuid.parse(req.params.id), { storeId: req.storeId, actorId: req.user.id, ...input, source: 'SELLER', flow: shipmentFlow });
+      await audit(tx, { actorId: req.user.id, action: 'fulfilment.tracking', entityType: 'seller_order', entityId: done.sellerOrderId, metadata: { status: input.status, location: input.location ?? null } });
+      return done;
+    });
     res.json({ shipment });
   });
   app.get(`${base}/orders/:id/invoice`, can('orders.view'), async (req, res) => {
@@ -431,6 +444,9 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     });
     res.status(201).json({ invitation: invitations.invitationView(invitation) });
   });
+
+  /** What the team did, newest first (or as a CSV file): services/activity.js. */
+  app.get(`${base}/activity`, sellerOnly, owner, async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'store', teamId: req.storeId }));
 
   /** The store's roles, with what each may do, and every permission a role can hold (for the role editor). */
   app.get(`${base}/roles`, sellerOnly, owner, async (req, res) => {

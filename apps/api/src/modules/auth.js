@@ -50,7 +50,7 @@ export async function createOrganization(tx, userId, profile) {
       approvalPolicy: { create: { thresholdPaise: 0 } },
     },
   });
-  await audit(tx, { actorId: userId, action: 'organization.created', entityType: 'organization', entityId: org.id });
+  await audit(tx, { actorId: userId, action: 'organization.created', entityType: 'organization', entityId: org.id, organizationId: org.id });
   return org;
 }
 
@@ -72,7 +72,7 @@ export async function createStore(tx, userId, profile) {
       warehouses: { create: { name: 'Pickup address', address: profile.pickupAddress, pincode: profile.pickupAddress.pincode, isDefault: true } },
     },
   });
-  await audit(tx, { actorId: userId, action: 'seller.applied', entityType: 'store', entityId: store.id });
+  await audit(tx, { actorId: userId, action: 'seller.applied', entityType: 'store', entityId: store.id, storeId: store.id });
   return store;
 }
 

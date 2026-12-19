@@ -8,7 +8,7 @@ import { DomainError, dealSplit, money } from '../../../../packages/shared/src/i
 import { uuid } from '../../../../packages/validation/src/index.js';
 import { requireAuth, requireStaff } from '../http/middleware.js';
 import { transaction, toPaise, Prisma } from '../lib/db.js';
-import { audit, notify, notifyStoreOwners } from '../lib/audit.js';
+import { audit, changed, notify, notifyStoreOwners } from '../lib/audit.js';
 import { getSetting, putSetting } from '../services/settings.js';
 import { loadListings, publicListing } from '../services/catalog.js';
 import { staffWith } from '../services/permissions.js';
@@ -105,7 +105,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, can }) {
     const input = sellerDealSchema.parse(req.body);
     await transaction(prisma, async (tx) => {
       await tx.$queryRaw`SELECT id FROM seller_stores WHERE id = ${req.storeId}::uuid FOR NO KEY UPDATE`;
-      const p = await tx.promotion.findUnique({ where: { id } });
+      const p = await tx.promotion.findUnique({ where: { id }, include: { items: { select: { listingId: true } } } });
       if (!p || p.kind !== 'SELLER' || p.storeId !== req.storeId) throw new DomainError('Deal not found', 404);
       if (dealState(p) !== 'SCHEDULED') throw new DomainError('Only a deal that hasn’t started can be changed. End it and create a new one instead.', 409);
       await checkDealTerms(tx, { kind: 'SELLER', ...input });
@@ -118,7 +118,10 @@ export function mountStoreDealRoutes(app, { prisma }, { base, can }) {
           items: { create: [...new Set(input.listingIds)].map((listingId) => ({ listingId, status: 'APPROVED', requestedBy: req.user.id })) },
         },
       });
-      await audit(tx, { actorId: req.user.id, action: 'deal.updated', entityType: 'promotion', entityId: id, metadata: { discountBps: input.discountBps } });
+      await audit(tx, { actorId: req.user.id, action: 'deal.updated', entityType: 'promotion', entityId: id, metadata: { changes: changed(
+        { name: p.name, description: p.description, discountBps: p.discountBps, startsAt: p.startsAt, endsAt: p.endsAt, products: p.items.map((i) => i.listingId).sort() },
+        { name: input.name, description: input.description, discountBps: input.discountBps, startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt), products: [...new Set(input.listingIds)].sort() },
+      ).map((c) => (c.field === 'products' ? { ...c, from: c.from.length, to: c.to.length } : c)) } });
     });
     res.json({ ok: true });
   });
@@ -132,7 +135,7 @@ export function mountStoreDealRoutes(app, { prisma }, { base, can }) {
     if (state === 'SCHEDULED') await prisma.promotion.delete({ where: { id } });
     else if (state === 'LIVE') await prisma.promotion.update({ where: { id }, data: { endsAt: new Date() } });
     else throw new DomainError('This deal has already ended', 409);
-    await audit(prisma, { actorId: req.user.id, action: state === 'SCHEDULED' ? 'deal.cancelled' : 'deal.ended-early', entityType: 'promotion', entityId: id });
+    await audit(prisma, { actorId: req.user.id, action: state === 'SCHEDULED' ? 'deal.cancelled' : 'deal.ended-early', entityType: 'promotion', entityId: id, metadata: { subject: p.name } });
     res.json({ ok: true, removed: state === 'SCHEDULED' });
   });
 

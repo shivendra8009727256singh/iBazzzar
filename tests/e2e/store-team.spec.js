@@ -115,6 +115,30 @@ test('a store team member sees only what their role allows, and the owner contro
     await mate.goto('/seller');
     await expect(mate.getByRole('complementary', { name: 'Seller hub menu' }).getByRole('link', { name: 'Quotation requests' })).toBeVisible();
 
+    // The activity log: from the member's details to what they did, then everyone's, filtered and downloaded.
+    await row.getByRole('button', { name: 'Details' }).click();
+    await owner.getByRole('dialog').getByRole('button', { name: 'See what they did' }).click();
+    await expect(owner.getByRole('tab', { name: 'Activity log' })).toHaveAttribute('aria-selected', 'true');
+    const list = owner.getByRole('region', { name: 'Activity', exact: true });
+    await expect(list.getByText('Joined the team')).toBeVisible();
+    await expect(list.getByText(/Paused Arjun Mehta/)).toHaveCount(0);
+    await owner.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(list.getByText(/Paused Arjun Mehta/)).toBeVisible();
+    await expect(list.getByText('Quotes desk', { exact: true }).first()).toBeVisible();
+    if (process.env.SHOTS) {
+      await owner.screenshot({ path: `${process.env.SHOTS}/activity-desktop.png` });
+      await owner.setViewportSize({ width: 390, height: 900 });
+      expect(await owner.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      await list.scrollIntoViewIfNeeded();
+      await owner.screenshot({ path: `${process.env.SHOTS}/activity-phone.png`, fullPage: true });
+      await owner.setViewportSize({ width: 1280, height: 720 });
+    }
+    const saved = owner.waitForEvent('download');
+    await owner.getByRole('button', { name: 'Download (CSV)' }).click();
+    expect((await saved).suggestedFilename()).toMatch(/^team-activity-.*\.csv$/);
+    await owner.getByRole('combobox', { name: 'Activity' }).selectOption({ label: 'Stock' });
+    await expect(owner.getByText('Nothing matches these filters')).toBeVisible();
+
     await ownerCtx.close();
     await mateCtx.close();
   } finally {

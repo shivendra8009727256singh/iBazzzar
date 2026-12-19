@@ -2,10 +2,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Clock3, KeyRound, Pause, Play, Plus, RotateCcw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
+import { CheckCircle2, Clock3, History, KeyRound, Pause, Play, Plus, RotateCcw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { api, del, patch, post } from '@/lib/api';
 import { formatDate, lastActive } from '@/lib/format';
 import { Avatar } from '@/components/profile-photo';
+import { TeamActivity } from '@/components/team-activity';
 import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, Modal, PageHeader, Select, Spinner, Tabs, useFormErrors } from '@/components/ui';
 
@@ -112,7 +113,7 @@ function NewRole({ permissions, onCreated }: { permissions: Permission[]; onCrea
 const activity = (m: Pick<Member, 'role' | 'lastActiveAt'>) => (m.role === 'OWNER' ? null : m.lastActiveAt ? lastActive(m.lastActiveAt) : 'Hasn’t opened the store yet');
 
 /** One member's details: contact, role and what it allows, who added them, when they were last here. */
-function MemberDetails({ member, onClose }: { member: Member | null; onClose: () => void }) {
+function MemberDetails({ member, onClose, onActivity }: { member: Member | null; onClose: () => void; onActivity: (id: string) => void }) {
   const detail = useQuery({ queryKey: ['seller-staff', member?.id], queryFn: () => api<{ member: MemberDetail }>(`/seller/staff/${member!.id}`), enabled: !!member });
   const d = detail.data?.member;
   const groups = d ? [...new Set(d.can.map((c) => c.group))] : [];
@@ -127,6 +128,7 @@ function MemberDetails({ member, onClose }: { member: Member | null; onClose: ()
             {d.role !== 'OWNER' && <><dt className="text-muted">Activity</dt><dd>{activity(d)}</dd></>}
             {d.pausedAt && <><dt className="text-muted">Paused</dt><dd>{formatDate(d.pausedAt)}{d.pausedBy ? ` by ${d.pausedBy}` : ''}. They can’t open the store until you resume them.</dd></>}
           </dl>
+          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => onActivity(d.id)}><History size={15} />See what they did</Button>
           <div>
             <p className="text-sm font-semibold mb-2">{d.role === 'OWNER' ? 'The owner can do everything, including the team, bank account and payouts.' : `As ${d.roleName} they can:`}</p>
             {d.role !== 'OWNER' && groups.map((g) => (
@@ -144,7 +146,8 @@ function MemberDetails({ member, onClose }: { member: Member | null; onClose: ()
 }
 
 export default function SellerTeamPage() {
-  const [tab, setTab] = useState<'team' | 'roles'>('team');
+  const [tab, setTab] = useState<'team' | 'roles' | 'activity'>('team');
+  const [person, setPerson] = useState('');
   const team = useQuery({ queryKey: ['seller-staff'], queryFn: () => api<{ staff: Member[]; invitations: PendingInvite[]; roles: RoleOption[] }>('/seller/staff') });
   const roles = useQuery({ queryKey: ['seller-roles'], queryFn: () => api<{ roles: Role[]; permissions: Permission[] }>('/seller/roles') });
   const [email, setEmail] = useState('');
@@ -164,9 +167,9 @@ export default function SellerTeamPage() {
   return (
     <>
       <PageHeader title="Team & roles" description="Invite people to help run the store. Each person’s role decides what they can see and do; you can change it any time and it applies straight away." />
-      <Tabs value={tab} onChange={setTab} items={[{ value: 'team', label: 'Team', count: team.data.staff.length }, { value: 'roles', label: 'Roles & permissions', count: roles.data.roles.length }]} />
+      <Tabs value={tab} onChange={(t) => { setPerson(''); setTab(t); }} items={[{ value: 'team', label: 'Team', count: team.data.staff.length }, { value: 'roles', label: 'Roles & permissions', count: roles.data.roles.length }, { value: 'activity', label: 'Activity log' }]} />
 
-      {tab === 'team' ? (
+      {tab === 'activity' ? <TeamActivity key={person} area="seller" person={person} /> : tab === 'team' ? (
         <div className="grid gap-5 max-w-4xl">
           <section className="card card-pad grid gap-4">
             <h2 className="text-lg flex items-center gap-2"><UserPlus size={18} />Invite someone</h2>
@@ -209,7 +212,7 @@ export default function SellerTeamPage() {
                 </li>
               ))}
             </ul>
-            <MemberDetails member={open} onClose={() => setOpen(null)} />
+            <MemberDetails member={open} onClose={() => setOpen(null)} onActivity={(id) => { setOpen(null); setPerson(id); setTab('activity'); }} />
             {!staffCount && <p className="px-5 pb-5 pt-1 text-sm text-muted flex items-center gap-2"><Users size={16} />Just you so far. Invite someone above to share the work.</p>}
           </section>
         </div>

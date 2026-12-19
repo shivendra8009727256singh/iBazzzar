@@ -4,11 +4,12 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { UserPlus, Layers, Pencil, LogOut, Pause, Play } from 'lucide-react';
+import { TeamActivity } from '@/components/team-activity';
 import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { api, post, patch, del } from '@/lib/api';
 import { formatDate, formatMoney, lastActive, rupeesToPaise } from '@/lib/format';
 import { useSession } from '@/components/providers';
-import { Alert, Badge, Button, ConfirmButton, Field, Input, PageHeader, Select, Spinner, useFormErrors } from '@/components/ui';
+import { Alert, Badge, Button, ConfirmButton, Field, Input, PageHeader, Select, Spinner, Tabs, useFormErrors } from '@/components/ui';
 
 type Overview = { role: string; organization: { approvalThresholdPaise: number }; members: { id: string; name: string; email: string; role: string; since: string; departmentId: string | null; lastActiveAt: string | null; pausedAt: string | null }[] };
 type Dept = { id: string; name: string; monthlyBudgetPaise: number; members: number; spentThisMonthPaise: number };
@@ -83,6 +84,7 @@ export default function TeamPage() {
   const [invite, setInvite] = useState({ email: '', role: 'BUYER' });
   const [limit, setLimit] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<'team' | 'activity'>('team');
   const errors = useFormErrors();
   const router = useRouter();
   const qc = useQueryClient();
@@ -105,7 +107,8 @@ export default function TeamPage() {
   return (
     <>
       <PageHeader title="Team & settings" description="Roles control who can request, approve and order." />
-      <div className="grid gap-5">
+      {owner && <Tabs value={tab} onChange={setTab} items={[{ value: 'team', label: 'Team & settings' }, { value: 'activity', label: 'Activity log' }]} />}
+      {owner && tab === 'activity' ? <TeamActivity area="business" /> : <div className="grid gap-5">
         <section className="card">
           <div className="table-wrap border-0"><table className="table"><thead><tr><th>Member</th><th>Role</th><th>Department</th><th>Since</th>{owner && <th />}</tr></thead>
             <tbody>{data.members.map((m) => (
@@ -158,7 +161,7 @@ export default function TeamPage() {
           <p className="text-sm text-muted">POs up to this amount are approved automatically. Set ₹0 to require an approver for every PO. Currently: <strong>{data.organization.approvalThresholdPaise ? formatMoney(data.organization.approvalThresholdPaise) : '₹0 — every PO needs approval'}</strong>.</p>
           {owner && <div className="flex gap-2 items-end"><Field label="Limit (₹)"><Input inputMode="numeric" value={limit ?? String(data.organization.approvalThresholdPaise / 100)} onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ''))} /></Field><Button loading={busy === 'limit'} onClick={saveLimit}>Save</Button></div>}
         </section>
-      </div>
+      </div>}
     </>
   );
 }

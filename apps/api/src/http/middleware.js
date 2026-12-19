@@ -2,6 +2,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { inTeam } from '../lib/audit.js';
 import { DomainError, staffRoles, orgCan, storePermissionKeys, normalizeStorePermissions } from '../../../../packages/shared/src/index.js';
 import { sha256 } from '../lib/security.js';
 import { isConnectionUnavailable } from '../lib/db.js';
@@ -145,8 +146,12 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
   if (!req.user) throw new DomainError('Please sign in to continue', 401);
   const memberships = req.user.sellerMemberships;
   if (!memberships.length) throw new DomainError('A seller account is required', 403);
-  const wanted = req.get('x-store-id') || req.session.activeStoreId;
-  const m = memberships.find((x) => x.storeId === wanted) ?? (memberships.length === 1 || !wanted ? memberships[0] : null);
+  // The page says which store it shows. If the person has lost that store (removed, paused), their open tab must be
+  // refused, not quietly work on another store of theirs.
+  const shown = req.get('x-store-id');
+  const wanted = shown || req.session.activeStoreId;
+  const m = memberships.find((x) => x.storeId === wanted) ?? (!shown && (memberships.length === 1 || !wanted) ? memberships[0] : null);
+  if (!m && shown) throw new DomainError('You no longer have access to this store. Reload the page to continue.', 403);
   if (!m) throw new DomainError('Choose one of your stores', 403);
   if (approved && m.store.status !== 'APPROVED') {
     throw new DomainError(m.store.status === 'PENDING' ? 'Your seller application is awaiting approval' : 'This store isn’t active. Contact seller support.', 403);
@@ -157,7 +162,7 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
   req.sellerRole = m.role;
   req.sellerPermissions = storeMemberPermissions(m);
   req.touchMembership?.('store', m);
-  next();
+  inTeam({ storeId: m.storeId }, next);
 };
 
 /** What a store member may do: every store permission for the owner, otherwise their role's permissions. */
@@ -185,15 +190,17 @@ export const requireBusiness = (permission, { approved = false } = {}) => (req, 
   if (!req.user) throw new DomainError('Please sign in to continue', 401);
   const memberships = req.user.orgMemberships;
   if (!memberships.length) throw new DomainError('A business account is required', 403);
-  const wanted = req.get('x-organization-id') || req.session.activeOrganizationId;
-  const m = memberships.find((x) => x.organizationId === wanted) ?? (memberships.length === 1 || !wanted ? memberships[0] : null);
+  const shown = req.get('x-organization-id');
+  const wanted = shown || req.session.activeOrganizationId;
+  const m = memberships.find((x) => x.organizationId === wanted) ?? (!shown && (memberships.length === 1 || !wanted) ? memberships[0] : null);
+  if (!m && shown) throw new DomainError('You no longer have access to this business account. Reload the page to continue.', 403);
   if (!m) throw new DomainError('Choose one of your business accounts', 403);
   if (permission && !orgCan(m.role, permission)) throw new DomainError('Your role in this business account doesn’t allow this', 403);
   if (approved && m.organization.status !== 'APPROVED') throw new DomainError('Your business account is awaiting verification', 403);
   req.organizationId = m.organizationId;
   req.orgRole = m.role;
   req.touchMembership?.('business', m);
-  next();
+  inTeam({ organizationId: m.organizationId }, next);
 };
 
 /** Rejects state-changing requests from other sites. Browsers always send Origin on cross-site POSTs. */

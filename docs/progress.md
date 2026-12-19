@@ -355,3 +355,15 @@ Joining a store team or a business account used to take five steps (sign up as a
 - Phase 2 review fix: inviting the same address again now obeys the 10-send limit, like "Send again".
 - API: `GET /api/seller/staff/:userId`, `POST /api/seller/staff/:userId/pause|resume`, `POST /api/business/members/:userId/pause|resume`; the signed-in user carries `pausedTeams`. Migration `202612180003_team_member_status` (additive: `pausedAt`, `pausedBy`, `lastActiveAt` on both member tables). Applied on 2026-12-19 to the database shared with the live site; any other database needs it before the new code runs. Older code ignores a pause.
 - Tests: `tests/team-members.test.js` (7), `tests/e2e/store-team.spec.js` (details, pause, resume).
+
+## Activity log (team feature, phase 4) — 2026-12-19
+The owner of a store (**Team & roles → Activity log**) or business account (**Team & settings → Activity log**) sees who did what and when, in plain words, with the value **before and after** ("Price: ₹500 → ₹450").
+
+- **What is listed**: products and prices, stock, deals, orders, returns, quotations and purchase orders, team and roles, store or company settings. Filters: person (also people who have left), kind of activity, dates; 25 per page; **Download (CSV)** gives the same filtered entries (up to 10,000). A member's Details has "See what they did".
+- **Owner only**, own team only. IBazzzar staff actions on a store are not listed and their names never appear. Bank changes show the last four digits only. Message texts and IP addresses are not shown.
+- **How entries get there**: `requireSeller`/`requireBusiness` run the request "in the team" (`inTeam`, `lib/audit.js`), so every `audit()` call made there is tagged with that store or company. A new action needs a sentence in `services/activity.js`; a test fails if a seller or business action has none.
+- Entries from before this have no before/after values; the migration tagged those made by people still on the team who aren't IBazzzar staff.
+- **Open tabs** (found while testing phase 3): the web app now sends which store or company a page shows (`X-Store-Id`, `X-Organization-Id`). Someone in two stores who is paused or removed from one gets "You no longer have access to this store" in an open tab; before, the change could land in their other store. Switching teams also reloads the page's data (`components/team-scope.tsx`).
+- Purchase-order approve/reject routes are now written out one by one, so the role matrix test covers them too.
+- API: `GET /api/seller/activity`, `GET /api/business/activity` (`person`, `group`, `from`, `to`, `page`, `format=csv`). Migration `202612190001_team_activity` (`audit_logs.storeId`, `organizationId`, two indexes, tagging of earlier entries).
+- Tests: `tests/team-activity.test.js` (14), `tests/e2e/store-team.spec.js`.

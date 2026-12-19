@@ -1,8 +1,42 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { staffWith } from '../services/permissions.js';
-/** Appends an audit entry. Pass the transaction client so the entry commits or rolls back with the change it records. */
-export function audit(db, { actorId = null, action, entityType, entityId, metadata = {}, ip = null }) {
-  return db.auditLog.create({ data: { actorId, action, entityType, entityId: String(entityId), metadata, ip } });
+
+// The team ({ storeId } or { organizationId }) the current request works in. requireSeller and requireBusiness set it,
+// so every entry made by a store or business route lands in that team's activity log without the route saying so.
+const team = new AsyncLocalStorage();
+export const inTeam = (scope, fn) => team.run(scope, fn);
+
+/**
+ * Appends an audit entry. Pass the transaction client so the entry commits or rolls back with the change it records.
+ * Pass storeId/organizationId only for team actions outside the team's own routes (joining from a link, a wholesale
+ * checkout); never for something IBazzzar's staff did.
+ */
+export function audit(db, { actorId = null, action, entityType, entityId, metadata = {}, ip = null, storeId, organizationId }) {
+  const scope = storeId || organizationId ? { storeId, organizationId } : team.getStore();
+  return db.auditLog.create({ data: { actorId, action, entityType, entityId: String(entityId), metadata, ip, storeId: scope?.storeId ?? null, organizationId: scope?.organizationId ?? null } });
 }
+
+const plain = (v) => {
+  if (v === undefined || v === null || v === '') return null;
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'bigint' || typeof v.toNumber === 'function') return Number(v);
+  return v;
+};
+const cut = (v) => (typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}…` : v);
+
+/**
+ * What changed, for the activity log: [{ field, from, to }] for the fields present in `after` whose value differs.
+ * Money is in paise; long texts are cut. Never pass secrets (a full bank account number, a password).
+ */
+export function changed(before, after) {
+  return Object.keys(after).filter((field) => after[field] !== undefined)
+    .map((field) => ({ field, from: plain(before[field]), to: plain(after[field]) }))
+    .filter((c) => JSON.stringify(c.from) !== JSON.stringify(c.to))
+    .map((c) => ({ field: c.field, from: cut(c.from), to: cut(c.to) }));
+}
+
+/** An address on one line. */
+export const addressLine = (a) => (a ? [a.name, a.line1, a.line2, a.city, a.state, a.pincode, a.phone].filter(Boolean).join(', ') : null);
 
 /** In-app notification. */
 export function notify(db, userId, { title, body, link = null }) {

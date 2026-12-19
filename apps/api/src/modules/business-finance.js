@@ -5,7 +5,7 @@ import { DomainError, gstSplit, stateCode, SERVICE_GST_BPS } from '../../../../p
 import { businessAddressSchema, departmentSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit } from '../lib/audit.js';
+import { addressLine, audit, changed } from '../lib/audit.js';
 import { loadListings } from '../services/catalog.js';
 import * as finance from '../services/b2b-finance.js';
 
@@ -93,7 +93,9 @@ export function registerBusinessFinance(app, { prisma }) {
       if (input.isDefault) await tx.address.updateMany({ where: { organizationId: req.organizationId }, data: { isDefault: false } });
       const { isDefault, ...rest } = input;
       const updated = await tx.address.update({ where: { id }, data: { ...rest, ...(isDefault ? { isDefault: true } : {}) } });
-      await audit(tx, { actorId: req.user.id, action: 'organization.address-updated', entityType: 'organization', entityId: req.organizationId, metadata: { label: updated.label } });
+      await audit(tx, { actorId: req.user.id, action: 'organization.address-updated', entityType: 'organization', entityId: req.organizationId, metadata: { label: updated.label, changes: changed(
+        { label: a.label, address: addressLine(a), gstin: a.gstin, isDefault: a.isDefault }, { label: updated.label, address: addressLine(updated), gstin: updated.gstin, isDefault: updated.isDefault },
+      ) } });
       return updated;
     });
     res.json({ address: addressView(row) });
@@ -142,7 +144,7 @@ export function registerBusinessFinance(app, { prisma }) {
     const d = await prisma.orgDepartment.findUnique({ where: { id } });
     if (!d || d.organizationId !== req.organizationId) throw new DomainError('Department not found', 404);
     const updated = await prisma.orgDepartment.update({ where: { id }, data: input }).catch(uniqueName);
-    await audit(prisma, { actorId: req.user.id, action: 'organization.department-updated', entityType: 'organization', entityId: req.organizationId, metadata: { id, ...input } });
+    await audit(prisma, { actorId: req.user.id, action: 'organization.department-updated', entityType: 'organization', entityId: req.organizationId, metadata: { id, name: updated.name, changes: changed({ name: d.name, monthlyBudgetPaise: m(d.monthlyBudgetPaise) }, { name: updated.name, monthlyBudgetPaise: m(updated.monthlyBudgetPaise) }) } });
     res.json({ department: { id: updated.id, name: updated.name, monthlyBudgetPaise: m(updated.monthlyBudgetPaise) } });
   });
 
@@ -159,13 +161,16 @@ export function registerBusinessFinance(app, { prisma }) {
   app.patch('/api/business/members/:userId/department', requireBusiness('team.manage'), async (req, res) => {
     const userId = uuid.parse(req.params.userId);
     const { departmentId } = z.object({ departmentId: uuid.nullable() }).parse(req.body);
+    const before = await prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId } }, include: { department: { select: { name: true } } } });
+    let name = null;
     if (departmentId) {
       const d = await prisma.orgDepartment.findUnique({ where: { id: departmentId } });
       if (!d || d.organizationId !== req.organizationId) throw new DomainError('Department not found', 404);
+      name = d.name;
     }
     const { count } = await prisma.organizationMember.updateMany({ where: { organizationId: req.organizationId, userId }, data: { departmentId } });
     if (!count) throw new DomainError('Member not found', 404);
-    await audit(prisma, { actorId: req.user.id, action: 'organization.member-department', entityType: 'organization', entityId: req.organizationId, metadata: { userId, departmentId } });
+    await audit(prisma, { actorId: req.user.id, action: 'organization.member-department', entityType: 'organization', entityId: req.organizationId, metadata: { userId, departmentId, changes: changed({ department: before?.department?.name }, { department: name }) } });
     res.json({ ok: true });
   });
 

@@ -95,7 +95,7 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
     data: { ...team, email: address, role, invitedBy: inviter.id, expiresAt: new Date(now.getTime() + INVITE_DAYS * 86_400_000), sends: 0 },
   });
   const sent = await sendLink(tx, invitation, { teamName, roleName, inviter, existingUserId: existingUser?.id });
-  await audit(tx, { actorId: inviter.id, action: `${kindOf(invitation)}.invitation-sent`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: invitation.id, role } });
+  await audit(tx, { actorId: inviter.id, action: `${kindOf(invitation)}.invitation-sent`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: invitation.id, role }, organizationId, storeId });
   return sent;
 }
 
@@ -135,7 +135,7 @@ export async function resend(tx, { id, organizationId = null, storeId = null, ac
   const roleName = inv.storeId ? (await roleNames(tx, [inv]))(inv) : null;
   const existingUser = await tx.user.findUnique({ where: { email: inv.email }, select: { id: true } });
   const sent = await sendLink(tx, inv, { teamName, roleName, inviter: actor, existingUserId: existingUser?.id, resend: true });
-  await audit(tx, { actorId: actor.id, action: `${kindOf(inv)}.invitation-resent`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: id } });
+  await audit(tx, { actorId: actor.id, action: `${kindOf(inv)}.invitation-resent`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: id }, organizationId: inv.organizationId, storeId: inv.storeId });
   return { ...sent, roleName };
 }
 
@@ -196,7 +196,7 @@ async function joinTeam(tx, inv, user) {
     }
   }
   const done = await tx.teamInvitation.update({ where: { id: inv.id }, data: { status: 'ACCEPTED', acceptedBy: user.id, respondedAt: new Date(), tokenHash: null } });
-  await audit(tx, { actorId: user.id, action: `${kindOf(inv)}.invitation-accepted`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: inv.id, role: inv.role } });
+  await audit(tx, { actorId: user.id, action: `${kindOf(inv)}.invitation-accepted`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: inv.id, role: inv.role }, organizationId: inv.organizationId, storeId: inv.storeId });
   await notify(tx, inv.invitedBy, { title: 'Invitation accepted', body: `${user.name} joined your team.`, link: inv.organizationId ? '/business/team' : '/seller/team' });
   return done;
 }
@@ -293,14 +293,14 @@ export async function declineByToken(tx, { token }) {
   const inv = await lockByToken(tx, token);
   assertOpen(inv);
   await tx.teamInvitation.update({ where: { id: inv.id }, data: { status: 'DECLINED', respondedAt: new Date(), tokenHash: null } });
-  await audit(tx, { action: `${kindOf(inv)}.invitation-declined`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: inv.id, viaLink: true } });
+  await audit(tx, { action: `${kindOf(inv)}.invitation-declined`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: inv.id, viaLink: true }, organizationId: inv.organizationId, storeId: inv.storeId });
   await notify(tx, inv.invitedBy, { title: 'Invitation declined', body: `${inv.email} turned down your invitation.`, link: inv.organizationId ? '/business/team' : '/seller/team' });
 }
 
 export async function decline(tx, { id, user }) {
   const inv = await lockOwn(tx, id, user);
   const done = await tx.teamInvitation.update({ where: { id }, data: { status: 'DECLINED', respondedAt: new Date(), tokenHash: null } });
-  await audit(tx, { actorId: user.id, action: `${kindOf(inv)}.invitation-declined`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: id } });
+  await audit(tx, { actorId: user.id, action: `${kindOf(inv)}.invitation-declined`, entityType: inv.organizationId ? 'organization' : 'store', entityId: inv.organizationId ?? inv.storeId, metadata: { invitationId: id }, organizationId: inv.organizationId, storeId: inv.storeId });
   return done;
 }
 
@@ -311,7 +311,7 @@ export async function revoke(tx, { id, organizationId = null, storeId = null, ac
   if (!mine) throw new DomainError('Invitation not found', 404);
   if (inv.status !== 'PENDING') throw new DomainError('This invitation has already been answered', 409);
   await tx.teamInvitation.update({ where: { id }, data: { status: 'REVOKED', respondedAt: new Date(), tokenHash: null } });
-  await audit(tx, { actorId, action: `${kindOf(inv)}.invitation-revoked`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: id } });
+  await audit(tx, { actorId, action: `${kindOf(inv)}.invitation-revoked`, entityType: organizationId ? 'organization' : 'store', entityId: organizationId ?? storeId, metadata: { invitationId: id }, organizationId, storeId });
 }
 
 /** The public shape of an invitation for the team owner's list. */

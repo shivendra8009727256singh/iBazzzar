@@ -4,7 +4,8 @@ import { DomainError } from '../../../../packages/shared/src/index.js';
 import { rfqSchema, messageSchema, poCheckoutSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit, notify } from '../lib/audit.js';
+import { audit, changed, notify } from '../lib/audit.js';
+import { sendTeamActivity } from '../services/activity.js';
 import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
@@ -190,14 +191,15 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     });
   });
 
-  for (const decision of ['approve', 'reject']) {
-    app.post(`/api/business/purchase-orders/:id/${decision}`, requireBusiness('po.approve'), async (req, res) => {
-      const { reason } = z.object({ reason: z.string().trim().min(3).max(500).optional() }).parse(req.body ?? {});
-      const mem = await member(req);
-      const po = await transaction(prisma, (tx) => b2b.decidePurchaseOrder(tx, { member: mem, user: req.user, poId: uuid.parse(req.params.id), decision: decision === 'approve' ? 'APPROVED' : 'REJECTED', note: reason }));
-      res.json({ purchaseOrder: poView(po) });
-    });
-  }
+  // Written out one by one (not in a loop), so the role matrix test can read and check each route.
+  const decidePo = async (req, res, decision) => {
+    const { reason } = z.object({ reason: z.string().trim().min(3).max(500).optional() }).parse(req.body ?? {});
+    const mem = await member(req);
+    const po = await transaction(prisma, (tx) => b2b.decidePurchaseOrder(tx, { member: mem, user: req.user, poId: uuid.parse(req.params.id), decision, note: reason }));
+    res.json({ purchaseOrder: poView(po) });
+  };
+  app.post('/api/business/purchase-orders/:id/approve', requireBusiness('po.approve'), async (req, res) => decidePo(req, res, 'APPROVED'));
+  app.post('/api/business/purchase-orders/:id/reject', requireBusiness('po.approve'), async (req, res) => decidePo(req, res, 'REJECTED'));
 
   app.post('/api/business/purchase-orders/:id/checkout', requireBusiness('po.checkout', { approved: true }), async (req, res) => {
     const input = poCheckoutSchema.parse(req.body);
@@ -267,6 +269,8 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     });
     res.json({ ok: true });
   });
+  /** What the team did, newest first (or as a CSV file): services/activity.js. */
+  app.get('/api/business/activity', requireBusiness('team.manage'), async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'business', teamId: req.organizationId }));
   /** Pauses a buyer or approver (they keep their role but can't open the business account until resumed), or resumes them. */
   const setPaused = async (req, res, paused) => {
     const userId = uuid.parse(req.params.userId);
@@ -282,8 +286,9 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   });
   app.patch('/api/business/settings', requireBusiness('settings.manage'), async (req, res) => {
     const { approvalThresholdPaise } = z.object({ approvalThresholdPaise: z.number().int().min(0).max(1_000_000_000) }).parse(req.body);
+    const before = await prisma.businessApprovalPolicy.findUnique({ where: { organizationId: req.organizationId } });
     await prisma.businessApprovalPolicy.upsert({ where: { organizationId: req.organizationId }, create: { organizationId: req.organizationId, thresholdPaise: approvalThresholdPaise, updatedBy: req.user.id }, update: { thresholdPaise: approvalThresholdPaise, updatedBy: req.user.id } });
-    await audit(prisma, { actorId: req.user.id, action: 'organization.threshold-updated', entityType: 'organization', entityId: req.organizationId, metadata: { approvalThresholdPaise } });
+    await audit(prisma, { actorId: req.user.id, action: 'organization.threshold-updated', entityType: 'organization', entityId: req.organizationId, metadata: { approvalThresholdPaise, changes: changed({ approvalThresholdPaise: m(before?.thresholdPaise ?? 0) }, { approvalThresholdPaise }) } });
     res.json({ ok: true, approvalThresholdPaise });
   });
 

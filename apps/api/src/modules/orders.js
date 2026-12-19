@@ -73,7 +73,10 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
     let departmentId = null;
     if (input.mode === 'BUSINESS') {
       const memberships = req.user?.orgMemberships ?? [];
-      const m = memberships.find((x) => x.organizationId === req.session?.activeOrganizationId) ?? memberships[0];
+      // Like requireBusiness: a tab showing a business account the person has lost must not order for another one.
+      const shown = req.get('x-organization-id');
+      const m = memberships.find((x) => x.organizationId === (shown || req.session?.activeOrganizationId)) ?? (shown ? null : memberships[0]);
+      if (!m && shown) throw new DomainError('You no longer have access to this business account. Reload the page to continue.', 403);
       if (!m) throw new DomainError('Create a business account before wholesale checkout', 403);
       if (m.organization.status !== 'APPROVED') throw new DomainError('Your business account is awaiting verification', 403);
       organizationId = m.organizationId;

@@ -1827,10 +1827,15 @@ model AuditLog {
   metadata   Json     @default("{}")
   ip         String?
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  /// The team the person was working in (its owner's activity log). Empty for IBazzzar staff and personal actions.
+  storeId        String? @db.Uuid
+  organizationId String? @db.Uuid
 
   @@index([createdAt])
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
+  @@index([storeId, createdAt])
+  @@index([organizationId, createdAt])
   @@map("audit_logs")
 }
 

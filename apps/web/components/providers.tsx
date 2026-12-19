@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Toaster, toast } from 'sonner';
-import { api, post, put, del, patch, ApiError } from '@/lib/api';
+import { api, post, put, del, patch, setShownTeams, ApiError } from '@/lib/api';
 import type { Mode, User } from '@/lib/types';
 
 // ───────────── Session ─────────────
@@ -11,7 +11,9 @@ export function useSession() {
     queryKey: ['me'],
     queryFn: async () => {
       // /auth/session answers 200 with null when signed out, so a normal page load logs no errors.
-      return (await api<{ user: User | null }>('/auth/session')).user;
+      const { user } = await api<{ user: User | null }>('/auth/session');
+      if (typeof window !== 'undefined') setShownTeams({ storeId: user?.activeStoreId ?? null, organizationId: user?.activeOrganizationId ?? null });
+      return user;
     },
     staleTime: 60_000,
   });

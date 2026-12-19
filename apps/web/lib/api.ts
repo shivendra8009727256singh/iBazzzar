@@ -6,6 +6,16 @@ export class ApiError extends Error {
   }
 }
 
+// The store / business account this tab is showing. Sent with every request of that area, so a tab left open after the
+// person lost that team (or switched to another one elsewhere) is refused instead of changing the wrong team's data.
+const shown: { storeId: string | null; organizationId: string | null } = { storeId: null, organizationId: null };
+export function setShownTeams(next: Partial<typeof shown>) { Object.assign(shown, next); }
+function teamHeaders(path: string): Record<string, string> {
+  if (/^\/seller(\/|\?|$)/.test(path) && shown.storeId) return { 'X-Store-Id': shown.storeId };
+  if (/^\/(business|checkout)(\/|\?|$)/.test(path) && shown.organizationId) return { 'X-Organization-Id': shown.organizationId };
+  return {};
+}
+
 type Options = Omit<RequestInit, 'body'> & { body?: unknown; idempotencyKey?: string };
 
 export async function api<T = unknown>(path: string, options: Options = {}): Promise<T> {
@@ -19,6 +29,7 @@ export async function api<T = unknown>(path: string, options: Options = {}): Pro
       method: rest.method ?? (body !== undefined ? 'POST' : 'GET'),
       headers: {
         ...(body !== undefined && !isRaw ? { 'Content-Type': 'application/json' } : {}),
+        ...teamHeaders(path),
         ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
         ...headers,
       },

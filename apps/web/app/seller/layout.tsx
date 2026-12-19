@@ -3,11 +3,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { LayoutDashboard, Boxes, ClipboardList, RotateCcw, FileText, FileCheck2, Wallet, Star, Settings, Store, Zap, Users } from 'lucide-react';
-import { post } from '@/lib/api';
+import { post, setShownTeams } from '@/lib/api';
 import { WorkspaceShell } from '@/components/workspace';
 import { useSession } from '@/components/providers';
 import { Empty } from '@/components/ui';
 import { PausedTeams } from '@/components/team-invitations';
+import { TeamScope } from '@/components/team-scope';
 
 // `needs`: the store permission a page needs ('owner' for the owner's pages). Pages without it are for every member.
 const NAV = [
@@ -30,7 +31,7 @@ function StoreSwitcher() {
   if (!user || user.stores.length < 2) return null;
   return (
     <label className="flex items-center gap-2 text-sm mb-5"><Store size={16} className="text-forest" />Working in
-      <select className="input w-auto min-h-[38px] py-1" value={user.activeStoreId ?? ''} onChange={async (e) => { await post('/auth/context', { storeId: e.target.value }); qc.invalidateQueries(); }}>
+      <select className="input w-auto min-h-[38px] py-1" value={user.activeStoreId ?? ''} onChange={async (e) => { const storeId = e.target.value; await post('/auth/context', { storeId }); setShownTeams({ storeId }); qc.invalidateQueries(); }}>
         {user.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
     </label>
@@ -58,7 +59,7 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
         if (current && !allowed(current.needs)) return <div className="card"><Empty icon={<Store size={26} />} title="This page isn’t part of your role" body={`You work here as ${store.roleName ?? 'a team member'}. Ask the store owner if you need access.`} /></div>;
         return null;
       }}>
-      {children}
+      <TeamScope id={user?.activeStoreId ?? null} area="seller">{children}</TeamScope>
     </WorkspaceShell>
   );
 }
