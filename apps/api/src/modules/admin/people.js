@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { DomainError, staffRoles, allCapabilities } from '../../../../../packages/shared/src/index.js';
 import { uuid, mobileSchema } from '../../../../../packages/validation/src/index.js';
-import { requireStaff } from '../../http/middleware.js';
+import { requireStaff, storeRoleName } from '../../http/middleware.js';
 import { transaction, toPaise } from '../../lib/db.js';
 import { audit, notify, notifyStoreOwners } from '../../lib/audit.js';
 import { ilike } from '../../lib/http.js';
@@ -100,7 +100,7 @@ export function registerAdminPeople(app, { prisma, limits }) {
       },
       addresses: u.addresses,
       organizations: u.orgMemberships.map((x) => ({ id: x.organization.id, name: x.organization.tradeName || x.organization.legalName, status: x.organization.status, role: x.role })),
-      stores: u.sellerMemberships.map((x) => ({ id: x.store.id, name: x.store.name, status: x.store.status, role: x.role, roleName: x.role === 'OWNER' ? 'Owner' : x.storeRole?.name ?? null })),
+      stores: u.sellerMemberships.map((x) => ({ id: x.store.id, name: x.store.name, status: x.store.status, role: x.role, roleName: storeRoleName(x) })),
       orders: orders.map((o) => ({ ...o, totalPaise: m(o.totalPaise) })), tickets, activity, notes: await notesFor(prisma, 'user', id),
     });
   });
@@ -393,7 +393,7 @@ export function registerAdminPeople(app, { prisma, limits }) {
     const { members, payoutAccount, primaryCategory, ...store } = s;
     res.json({
       seller: { ...store, primaryCategory: primaryCategory?.name ?? null, payoutAccount: payoutAccount ? { accountHolder: payoutAccount.accountHolder, accountLast4: payoutAccount.accountLast4, ifsc: payoutAccount.ifsc, bankName: payoutAccount.bankName, verified: payoutAccount.verified } : null },
-      team: members.map((x) => ({ ...x.user, role: x.role === 'OWNER' ? 'OWNER' : x.storeRole?.name ?? x.role })),
+      team: members.map((x) => ({ ...x.user, role: x.role === 'OWNER' ? 'OWNER' : storeRoleName(x) ?? x.role })),
       performance: {
         parcels, delivered: count('DELIVERED'), cancelled: count('CANCELLED'), cancelRate: parcels ? count('CANCELLED') / parcels : 0,
         returns, returnRate: count('DELIVERED') ? returns / count('DELIVERED') : 0, avgHoursToShip: shipTimes[0]?.hours ?? null,

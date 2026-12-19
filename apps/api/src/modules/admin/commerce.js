@@ -295,7 +295,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
     const storeFilter = req.query.store ? { storeId: uuid.parse(req.query.store) } : {};
     const [sums, stores, ledger, payouts, rules] = await Promise.all([
       prisma.settlementEntry.groupBy({ by: ['storeId', 'kind'], _sum: { amountPaise: true } }),
-      prisma.sellerStore.findMany({ select: { id: true, name: true, payoutHold: true, payoutHoldReason: true, commissionBps: true, payoutAccount: { select: { accountLast4: true, ifsc: true, verified: true } } } }),
+      prisma.sellerStore.findMany({ select: { id: true, name: true, payoutHold: true, payoutHoldReason: true, payoutHoldUntil: true, commissionBps: true, payoutAccount: { select: { accountLast4: true, ifsc: true, verified: true } } } }),
       prisma.settlementEntry.findMany({ orderBy: { createdAt: 'desc' }, take: 300, where: storeFilter }),
       prisma.payoutRecord.findMany({ orderBy: { createdAt: 'desc' }, take: 100, where: storeFilter }),
       prisma.commissionRule.findMany(),
@@ -305,7 +305,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       const own = sums.filter((x) => x.storeId === s.id);
       const real = (k) => m(own.find((x) => x.kind === k)?._sum.amountPaise ?? 0);
       return {
-        storeId: s.id, seller: s.name, payoutAccount: s.payoutAccount, payoutHold: s.payoutHold, payoutHoldReason: s.payoutHoldReason, commissionBps: s.commissionBps,
+        storeId: s.id, seller: s.name, payoutAccount: s.payoutAccount, payoutHold: s.payoutHold, payoutHoldReason: s.payoutHoldReason, payoutHoldUntil: s.payoutHoldUntil > new Date() ? s.payoutHoldUntil : null, commissionBps: s.commissionBps,
         salesPaise: real('SALE'), shippingPaise: real('SHIPPING_FEE'), commissionPaise: -(real('COMMISSION') + real('COMMISSION_REVERSAL')), refundsPaise: -real('REFUND_ADJUSTMENT'), paidOutPaise: -real('PAYOUT'),
         payablePaise: own.reduce((t, x) => t + m(x._sum.amountPaise ?? 0), 0),
       };
@@ -332,6 +332,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       const store = await tx.sellerStore.findUnique({ where: { id: body.storeId }, include: { payoutAccount: true } });
       if (!store) throw new DomainError('Seller not found', 404);
       if (store.payoutHold) throw new DomainError(`Payouts to this seller are on hold: ${store.payoutHoldReason ?? 'no reason recorded'}. Release the hold first.`, 409);
+      if (store.payoutHoldUntil > new Date()) throw new DomainError(`The owner or bank account of this store changed recently. Payouts can be made after ${store.payoutHoldUntil.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.`, 409);
       if (!store.payoutAccount?.verified) throw new DomainError('Verify the seller’s bank account before recording a payout', 409);
       const balance = await tx.settlementEntry.aggregate({ where: { storeId: body.storeId }, _sum: { amountPaise: true } });
       const payable = m(balance._sum.amountPaise ?? 0);

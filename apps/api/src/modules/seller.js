@@ -5,11 +5,13 @@ import {
   productCreateSchema, variantCreateSchema, offerCreateSchema, listingUpdateSchema, productContentUpdateSchema, stockAdjustSchema,
   shipmentSchema, trackingUpdateSchema, payoutAccountSchema, quoteSchema, messageSchema, decisionSchema, postalAddressSchema, uuid,
 } from '../../../../packages/validation/src/index.js';
-import { requireSeller, storeCan } from '../http/middleware.js';
+import { requireSeller, storeCan, storeMemberPermissions, storeRoleName } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
 import { addressLine, audit, changed, notify } from '../lib/audit.js';
 import { sendTeamActivity } from '../services/activity.js';
-import { encrypt } from '../lib/security.js';
+import { assertPassword, encrypt } from '../lib/security.js';
+import { notifyCustomer } from '../lib/email.js';
+import { payoutHoldEnd, PAYOUT_HOLD_HOURS } from '../services/ownership.js';
 import { pageParams, ilike } from '../lib/http.js';
 import { processImage, sendPrivateFile, MAX_IMAGE_BYTES } from '../services/media.js';
 import { loadListingsWhere } from '../services/catalog.js';
@@ -55,7 +57,7 @@ const parcelInclude = { order: true, items: true, invoice: true, shipments: { in
 
 /** Seller hub: the routes under /api/seller, for the people who own or staff a store. */
 export function registerSeller(app, ctx) {
-  mountStoreRoutes(app, ctx, { base: '/api/seller', seller: requireSeller(), owner: requireSeller({ owner: true }), anyStatus: requireSeller({ approved: false }), isOwnStore: false });
+  mountStoreRoutes(app, ctx, { base: '/api/seller', seller: requireSeller(), owner: requireSeller({ owner: true }), team: requireSeller({ team: true }), anyStatus: requireSeller({ approved: false }), isOwnStore: false });
 }
 
 /**
@@ -64,10 +66,10 @@ export function registerSeller(app, ctx) {
  * payouts, store staff and leaving a team don't apply to it.
  */
 export function registerOwnStoreRoutes(app, ctx, ownStore) {
-  mountStoreRoutes(app, ctx, { base: '/api/admin/store', seller: ownStore, owner: ownStore, anyStatus: ownStore, isOwnStore: true });
+  mountStoreRoutes(app, ctx, { base: '/api/admin/store', seller: ownStore, owner: ownStore, team: ownStore, anyStatus: ownStore, isOwnStore: true });
 }
 
-function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, anyStatus, isOwnStore }) {
+function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { base, seller, owner, team, anyStatus, isOwnStore }) {
   // Seller-only routes answer "not found" on the own store.
   const sellerOnly = (_req, _res, next) => next(isOwnStore ? new DomainError('Not available for IBazzzar’s own store', 404) : undefined);
   // A member of an approved store whose role allows `permission` (the owner always does).
@@ -126,6 +128,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
       id: s.id, slug: s.slug, name: s.name, description: s.description, status: s.status, legalName: s.legalName, businessType: s.businessType,
       gstRegistered: s.gstRegistered, gstin: s.gstin, pan: s.pan, contactPhone: s.contactPhone, pickupAddress: s.pickupAddress,
       primaryCategory: s.primaryCategory?.name ?? null, codEnabled: s.codEnabled, handlingDays: s.handlingDays, role,
+      payoutHoldUntil: s.payoutHoldUntil > new Date() ? s.payoutHoldUntil : null,
       payoutAccount: s.payoutAccount && role === 'OWNER' ? { accountHolder: s.payoutAccount.accountHolder, accountLast4: s.payoutAccount.accountLast4, ifsc: s.payoutAccount.ifsc, bankName: s.payoutAccount.bankName, verified: s.payoutAccount.verified } : null,
     };
   }
@@ -151,14 +154,28 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     res.json({ store: storeView(store, req.sellerRole) });
   });
 
-  app.put(`${base}/payout-account`, sellerOnly, owner, async (req, res) => {
+  // Where the money goes: the owner's password every time, every owner told by email, and no payout for 48 hours after a
+  // change (finance also has to verify the new account).
+  app.put(`${base}/payout-account`, sellerOnly, owner, limits.auth, async (req, res) => {
     const input = payoutAccountSchema.parse(req.body);
+    await assertPassword(req.user, z.object({ password: z.string({ message: 'Enter your password' }).min(1, 'Enter your password').max(200) }).parse(req.body).password);
     const data = { accountHolder: input.accountHolder, accountNumberEnc: encrypt(input.accountNumber, config.encryptionKey), accountLast4: input.accountNumber.slice(-4), ifsc: input.ifsc, bankName: input.bankName ?? null, verified: false };
-    const before = await prisma.sellerPayoutAccount.findUnique({ where: { storeId: req.storeId } });
     // Only the last four digits ever reach the log.
-    const account = (a) => (a ? `${a.accountHolder}, ending ${a.accountLast4}, ${a.ifsc}` : null);
-    await prisma.sellerPayoutAccount.upsert({ where: { storeId: req.storeId }, create: { storeId: req.storeId, ...data }, update: data });
-    await audit(prisma, { actorId: req.user.id, action: 'store.payout-account-updated', entityType: 'store', entityId: req.storeId, metadata: { last4: data.accountLast4, changes: changed({ account: account(before) }, { account: account(data) }) } });
+    const account = (x) => (x ? `${x.accountHolder}, ending ${x.accountLast4}, ${x.ifsc}` : null);
+    await transaction(prisma, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM seller_stores WHERE id = ${req.storeId}::uuid FOR UPDATE`;
+      const before = await tx.sellerPayoutAccount.findUnique({ where: { storeId: req.storeId } });
+      await tx.sellerPayoutAccount.upsert({ where: { storeId: req.storeId }, create: { storeId: req.storeId, ...data }, update: data });
+      if (before) await tx.sellerStore.update({ where: { id: req.storeId }, data: { payoutHoldUntil: payoutHoldEnd() } });
+      await audit(tx, { actorId: req.user.id, action: 'store.payout-account-updated', entityType: 'store', entityId: req.storeId, metadata: { last4: data.accountLast4, changes: changed({ account: account(before) }, { account: account(data) }) } });
+      const owners = await tx.sellerMember.findMany({ where: { storeId: req.storeId, OR: [{ role: 'OWNER' }, { coOwner: true }] }, select: { userId: true } });
+      for (const o of owners) {
+        await notifyCustomer(tx, o.userId, {
+          kind: 'store.bank-account-changed', title: `Bank account ${before ? 'changed' : 'added'} for ${req.store.name}`,
+          body: `Payouts will go to the account ending ${data.accountLast4} once we have verified it${before ? `, and not before ${PAYOUT_HOLD_HOURS} hours from now` : ''}. If nobody at the store did this, contact IBazzzar support at once.`, link: '/seller/settings',
+        });
+      }
+    });
     res.json({ payoutAccount: { accountHolder: data.accountHolder, accountLast4: data.accountLast4, ifsc: data.ifsc, bankName: data.bankName, verified: false } });
   });
 
@@ -419,7 +436,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
 
   // ───────────── Team and roles (the owner only) ─────────────
-  app.get(`${base}/staff`, sellerOnly, owner, async (req, res) => {
+  app.get(`${base}/staff`, sellerOnly, team, async (req, res) => {
     const [rows, pending, roles] = await Promise.all([
       prisma.sellerMember.findMany({ where: { storeId: req.storeId }, include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } }, storeRole: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } }),
       invitations.pendingForTeam(prisma, { storeId: req.storeId }),
@@ -428,7 +445,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     res.json({
       staff: rows.map((r) => ({
         id: r.user.id, name: r.user.name, email: r.user.email, avatarUrl: r.user.avatarUrl, role: r.role, roleId: r.storeRole?.id ?? null,
-        roleName: r.role === 'OWNER' ? 'Owner' : r.storeRole?.name ?? null, since: r.createdAt, lastActiveAt: r.lastActiveAt, pausedAt: r.pausedAt,
+        roleName: storeRoleName(r), coOwner: r.coOwner, since: r.createdAt, lastActiveAt: r.lastActiveAt, pausedAt: r.pausedAt,
       })),
       invitations: pending.map(invitations.invitationView),
       roles: roles.map(({ id, name, builtIn }) => ({ id, name, builtIn })),
@@ -436,7 +453,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
   // Staff join by accepting an invitation (services/invitations.js); the reply doesn't reveal whether the address has an
   // account. Only approved stores reach this route. Without a role the invitation is for a Manager, as before roles.
-  app.post(`${base}/staff`, sellerOnly, owner, limits.write, async (req, res) => {
+  app.post(`${base}/staff`, sellerOnly, team, limits.write, async (req, res) => {
     const { email, roleId } = z.object({ email: z.email().toLowerCase(), roleId: uuid.optional() }).parse(req.body);
     const invitation = await transaction(prisma, async (tx) => {
       const role = roleId ? await storeRolesSvc.roleOfStore(tx, req.storeId, roleId) : await storeRolesSvc.builtInRole(tx, req.storeId, 'MANAGER');
@@ -447,10 +464,10 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
 
   /** What the team did, newest first (or as a CSV file): services/activity.js. */
-  app.get(`${base}/activity`, sellerOnly, owner, async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'store', teamId: req.storeId }));
+  app.get(`${base}/activity`, sellerOnly, team, async (req, res) => sendTeamActivity(req, res, prisma, { kind: 'store', teamId: req.storeId }));
 
   /** The store's roles, with what each may do, and every permission a role can hold (for the role editor). */
-  app.get(`${base}/roles`, sellerOnly, owner, async (req, res) => {
+  app.get(`${base}/roles`, sellerOnly, team, async (req, res) => {
     res.json({ roles: await storeRolesSvc.storeRoles(prisma, req.storeId), permissions: storePermissions });
   });
 
@@ -460,7 +477,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
 
   /** A custom role. */
-  app.post(`${base}/roles`, sellerOnly, owner, limits.write, async (req, res) => {
+  app.post(`${base}/roles`, sellerOnly, team, limits.write, async (req, res) => {
     const input = roleInput.parse(req.body);
     const permissions = normalizeStorePermissions(input.permissions);
     if (!permissions.length) throw new DomainError('Choose at least one thing this role can do', 400, { permissions: 'Choose at least one' });
@@ -482,7 +499,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
    * Changes what a role may do (and the name of a custom role), or puts a built-in role back to how it started. Takes
    * effect for everyone holding it on their next click; they are told.
    */
-  app.patch(`${base}/roles/:id`, sellerOnly, owner, async (req, res) => {
+  app.patch(`${base}/roles/:id`, sellerOnly, team, async (req, res) => {
     const id = uuid.parse(req.params.id);
     const input = roleInput.partial().extend({ reset: z.boolean().optional() }).parse(req.body);
     const role = await transaction(prisma, async (tx) => {
@@ -515,7 +532,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
 
   /** Deletes a custom role nobody holds and no waiting invitation offers. */
-  app.delete(`${base}/roles/:id`, sellerOnly, owner, async (req, res) => {
+  app.delete(`${base}/roles/:id`, sellerOnly, team, async (req, res) => {
     const id = uuid.parse(req.params.id);
     await transaction(prisma, async (tx) => {
       await tx.$queryRaw`SELECT id FROM seller_stores WHERE id = ${req.storeId}::uuid FOR NO KEY UPDATE`;
@@ -532,12 +549,13 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   });
 
   /** Gives a team member another role. The owner's own place can't be changed here. */
-  app.patch(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
+  app.patch(`${base}/staff/:userId`, sellerOnly, team, async (req, res) => {
     const userId = uuid.parse(req.params.userId);
     const { roleId } = z.object({ roleId: uuid }).parse(req.body);
     const member = await transaction(prisma, async (tx) => {
       const current = await tx.sellerMember.findUnique({ where: { storeId_userId: { storeId: req.storeId, userId } }, include: { storeRole: true } });
       if (!current || current.role !== 'STAFF') throw new DomainError('Team member not found', 404);
+      if (current.coOwner) throw new DomainError('A co-owner can do everything, whatever their role. The owner can end that first.', 409);
       const role = await storeRolesSvc.roleOfStore(tx, req.storeId, roleId);
       if (current.storeRoleId === role.id) return current;
       const updated = await tx.sellerMember.update({ where: { storeId_userId: { storeId: req.storeId, userId } }, data: { storeRoleId: role.id } });
@@ -548,17 +566,17 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     res.json({ ok: true, roleId: member.storeRoleId });
   });
   /** Sends the invitation's join link again (a new link; the old one stops working). */
-  app.post(`${base}/invitations/:id/resend`, sellerOnly, owner, limits.write, async (req, res) => {
+  app.post(`${base}/invitations/:id/resend`, sellerOnly, team, limits.write, async (req, res) => {
     const inv = await transaction(prisma, (tx) => invitations.resend(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actor: req.user }));
     res.json({ invitation: invitations.invitationView(inv) });
   });
-  app.delete(`${base}/invitations/:id`, sellerOnly, owner, async (req, res) => {
+  app.delete(`${base}/invitations/:id`, sellerOnly, team, async (req, res) => {
     await transaction(prisma, (tx) => invitations.revoke(tx, { id: uuid.parse(req.params.id), storeId: req.storeId, actorId: req.user.id }));
     res.json({ ok: true });
   });
   /** A staff member leaves the store they're working in. The owner can't leave their own store. */
   app.post(`${base}/leave`, sellerOnly, anyStatus, async (req, res) => {
-    if (req.sellerRole === 'OWNER') throw new DomainError('The owner can’t leave the store', 409);
+    if (req.sellerRole === 'OWNER') throw new DomainError('The owner can’t leave the store. Hand it over to someone first.', 409);
     await transaction(prisma, async (tx) => {
       await tx.sellerMember.delete({ where: { storeId_userId: { storeId: req.storeId, userId: req.user.id } } });
       await tx.session.updateMany({ where: { userId: req.user.id, activeStoreId: req.storeId }, data: { activeStoreId: null } });
@@ -567,7 +585,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     res.json({ ok: true });
   });
   /** One team member: who they are, their role and what it allows, who added them, when they last worked here. */
-  app.get(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
+  app.get(`${base}/staff/:userId`, sellerOnly, team, async (req, res) => {
     const userId = uuid.parse(req.params.userId);
     const m = await prisma.sellerMember.findUnique({
       where: { storeId_userId: { storeId: req.storeId, userId } },
@@ -576,10 +594,10 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     if (!m) throw new DomainError('Team member not found', 404);
     const people = await prisma.user.findMany({ where: { id: { in: [m.addedBy, m.pausedBy].filter(Boolean) } }, select: { id: true, name: true } });
     const nameOf = (id) => people.find((p) => p.id === id)?.name ?? null;
-    const granted = m.role === 'OWNER' ? storePermissionKeys : normalizeStorePermissions(m.storeRole?.permissions ?? []);
+    const granted = storeMemberPermissions(m);
     res.json({
       member: {
-        ...m.user, role: m.role, roleId: m.storeRole?.id ?? null, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null,
+        ...m.user, role: m.role, roleId: m.storeRole?.id ?? null, roleName: storeRoleName(m), coOwner: m.coOwner,
         can: storePermissions.filter((p) => granted.includes(p.key)).map((p) => ({ key: p.key, group: p.group, label: p.label })),
         since: m.createdAt, addedBy: nameOf(m.addedBy), lastActiveAt: m.lastActiveAt, pausedAt: m.pausedAt, pausedBy: nameOf(m.pausedBy),
       },
@@ -588,14 +606,14 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   /** Pauses a team member (they keep their role but can't open the store until resumed), or resumes them. */
   const setPaused = async (req, res, paused) => {
     const userId = uuid.parse(req.params.userId);
-    const m = await transaction(prisma, (tx) => teamMembers.setPaused(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user, paused }));
+    const m = await transaction(prisma, (tx) => teamMembers.setPaused(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user, actorRole: req.sellerRole, paused }));
     res.json({ ok: true, pausedAt: m.pausedAt });
   };
-  app.post(`${base}/staff/:userId/pause`, sellerOnly, owner, async (req, res) => setPaused(req, res, true));
-  app.post(`${base}/staff/:userId/resume`, sellerOnly, owner, async (req, res) => setPaused(req, res, false));
-  app.delete(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
+  app.post(`${base}/staff/:userId/pause`, sellerOnly, team, async (req, res) => setPaused(req, res, true));
+  app.post(`${base}/staff/:userId/resume`, sellerOnly, team, async (req, res) => setPaused(req, res, false));
+  app.delete(`${base}/staff/:userId`, sellerOnly, team, async (req, res) => {
     const userId = uuid.parse(req.params.userId);
-    await transaction(prisma, (tx) => teamMembers.remove(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user }));
+    await transaction(prisma, (tx) => teamMembers.remove(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user, actorRole: req.sellerRole }));
     res.json({ ok: true });
   });
 }

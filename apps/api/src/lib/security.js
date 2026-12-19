@@ -1,3 +1,4 @@
+import { DomainError } from '../../../../packages/shared/src/index.js';
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv } from 'node:crypto';
 import { promisify } from 'node:util';
 
@@ -44,4 +45,9 @@ export function decrypt(payload, keyHex) {
   const decipher = createDecipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
+
+/** Asks for the signed-in person's password again before something that can't easily be undone. */
+export async function assertPassword(user, password) {
+  if (!await verifyPassword(password, user.passwordHash)) throw new DomainError('Your password is incorrect', 400, { password: 'This password is incorrect' });
 }

@@ -74,7 +74,7 @@ export function TeamActivity({ area, person = '' }: { area: 'seller' | 'business
         </section>
       ) : <div className="card"><Empty icon={<History size={26} />} title={filtered ? 'Nothing matches these filters' : 'Nothing here yet'} body={filtered ? 'Try another person, kind of activity or dates.' : 'What you and your team do from now on is listed here.'} /></div>}
       <Pagination page={d.page} pages={d.pages} onChange={setPage} />
-      <p className="text-xs text-muted">Only you, the owner, can see this log, and nobody can edit it. Changes made by IBazzzar’s own staff aren’t listed here.</p>
+      <p className="text-xs text-muted">{area === 'seller' ? 'Only the owner and co-owners can see this log' : 'Only you, the owner, can see this log'}, and nobody can edit it. Changes made by IBazzzar’s own staff aren’t listed here.</p>
     </div>
   );
 }

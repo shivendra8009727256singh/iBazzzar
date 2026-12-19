@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { UserPlus, Layers, Pencil, LogOut, Pause, Play } from 'lucide-react';
+import { HandOver } from '@/components/ownership';
 import { TeamActivity } from '@/components/team-activity';
 import { EditLimits, LimitFields, limitText, NO_LIMITS, toLimits, type Limits, type LimitText } from '@/components/spend-limits';
 import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
@@ -184,6 +185,7 @@ export default function TeamPage() {
           <p className="text-sm text-muted">POs up to this amount are approved automatically, unless they’re above the buyer’s own limit. Set ₹0 to require an approver for every PO. Currently: <strong>{data.organization.approvalThresholdPaise ? formatMoney(data.organization.approvalThresholdPaise) : '₹0 — every PO needs approval'}</strong>.</p>
           {owner && <div className="flex gap-2 items-end"><Field label="Limit (₹)"><Input inputMode="numeric" value={limit ?? String(data.organization.approvalThresholdPaise / 100)} onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ''))} /></Field><Button loading={busy === 'limit'} onClick={saveLimit}>Save</Button></div>}
         </section>
+        {owner && <HandOver area="business" people={data.members.filter((m) => m.role !== 'OWNER' && !m.pausedAt)} />}
       </div>}
     </>
   );

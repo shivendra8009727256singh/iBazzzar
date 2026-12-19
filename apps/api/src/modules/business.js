@@ -262,7 +262,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   });
   /** A buyer or approver leaves the business account they're working in. The owner can't leave their own company. */
   app.post('/api/business/leave', requireBusiness(), async (req, res) => {
-    if (req.orgRole === 'OWNER') throw new DomainError('The owner can’t leave the business account', 409);
+    if (req.orgRole === 'OWNER') throw new DomainError('The owner can’t leave the business account. Hand it over to someone first.', 409);
     await transaction(prisma, async (tx) => {
       await tx.organizationMember.delete({ where: { organizationId_userId: { organizationId: req.organizationId, userId: req.user.id } } });
       await tx.session.updateMany({ where: { userId: req.user.id, activeOrganizationId: req.organizationId }, data: { activeOrganizationId: null } });

@@ -394,3 +394,14 @@ The Admin invites people to Operations, Finance or Support from **Staff and perm
 - The "create account" form is shared with the store/business join page (`components/join-account-form.tsx`), which now also says what to do if the account came from a guest order (use Forgot password).
 - API: `POST /api/admin/staff/invitations`, `POST /api/admin/staff/invitations/:id/resend`, `DELETE /api/admin/staff/invitations/:id`, `GET /api/staff-invitations/:token` and `POST …/join|accept|decline`. Migration `202612200001_staff_invitations` (a new table only).
 - Tests: `tests/staff-invitations.test.js`, `tests/e2e/staff-invite.spec.js`.
+
+## Handing over ownership, co-owners, and bank account protection (team feature, phase 7) — 2026-12-19
+- **Hand over ownership** of a store (Team & roles) or business account (Team & settings), `services/ownership.js`: the owner chooses a team member and enters their password; enters the 6-digit code emailed to them (10 minutes, 5 tries); the other person accepts within 3 days with their own password (My account). Only then does it change hands. The previous owner becomes Manager (store) or Admin (business) and can leave. The owner can cancel until it is accepted; changing or resetting their password cancels it too, and an offer from a suspended owner or of a suspended store can't be accepted. Both are emailed; staff who approve sellers are told. Not again within 48 hours.
+- It changes who runs the account, not the registered business (legal name, GSTIN, PAN).
+- After a store changes hands, **no payout for 48 hours** (`seller_stores.payoutHoldUntil`) and the **bank account must be verified again**. Verifying it, or releasing a finance hold, doesn't shorten the wait.
+- **Co-owners** (store, at most 3; the owner adds them from a member's Details, with their password): everything in the store including the team, roles and activity log, but not the bank account, handing the store over, or acting on the owner or another co-owner. Ending it puts them back in their earlier role. Business accounts use the Admin role.
+- **Bank account**: adding or changing it now needs the owner's password; the owner and co-owners are emailed; replacing an existing account stops payouts for 48 hours.
+- New-device sign-in alerts by email already existed for every account (`tests/devices.test.js`).
+- If an owner loses their account or can't be reached, there is no self-service way to move ownership; it needs a support process.
+- API: `GET/POST /api/seller/ownership`, `POST …/:id/confirm`, `DELETE …/:id` (the same under `/api/business`); `GET /api/account/ownership`, `POST …/:id/accept|decline`; `POST/DELETE /api/seller/staff/:userId/co-owner`; `PUT /api/seller/payout-account` takes `password`. Migration `202612200002_ownership` (additive).
+- Tests: `tests/ownership.test.js` (14), the role matrix (now with a co-owner), `tests/e2e/ownership.spec.js`.

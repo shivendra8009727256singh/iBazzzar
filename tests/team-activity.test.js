@@ -48,7 +48,7 @@ describe('a store’s log', () => {
     expect((await log()).entries[0]).toMatchObject({ group: 'stock', detail: 'New carton', changes: [{ label: 'Stock', from: '10', to: '15' }] });
     expect((await owner.agent.patch('/api/seller/store').send({ handlingDays: 4 })).status).toBe(200);
     expect((await log()).entries[0].changes).toEqual([expect.objectContaining({ label: 'Days to dispatch', to: '4' })]);
-    const bank = await owner.agent.put('/api/seller/payout-account').send({ accountHolder: 'Activity Store', accountNumber: '123456789012', confirmAccountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' });
+    const bank = await owner.agent.put('/api/seller/payout-account').send({ password: 'Correct horse battery 9', accountHolder: 'Activity Store', accountNumber: '123456789012', confirmAccountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' });
     expect(bank.status, JSON.stringify(bank.body)).toBe(200);
     const body = JSON.stringify(await log());
     expect(body).toContain('ending 9012');

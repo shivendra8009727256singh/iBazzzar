@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createContext, ORIGIN } from './setup/context.js';
-import { can, orgCan, storeRoleDefaults } from '../packages/shared/src/index.js';
+import { can, orgCan, storePermissionKeys, storeRoleDefaults } from '../packages/shared/src/index.js';
 import { builtInRole } from '../apps/api/src/services/store-roles.js';
 import { hashPassword } from '../apps/api/src/lib/security.js';
 
@@ -52,7 +52,7 @@ function readRoutes() {
       const args = rest.split(/async\s*\(|\(req,|fulfil\(/)[0].split(',').map((a) => a.trim());
       // can('orders.view') lets in the owner and roles holding that permission; owner only the owner; seller/anyStatus any member.
       const permission = args.map((a) => a.match(/^can\('([\w.]+)'\)/)?.[1]).find(Boolean);
-      const sellerGuard = args.includes('owner') ? { seller: 'owner' } : permission ? { seller: permission } : { seller: 'any' };
+      const sellerGuard = args.includes('team') ? { seller: 'team' } : args.includes('owner') ? { seller: 'owner' } : permission ? { seller: permission } : { seller: 'any' };
       routes.push({ method, path: `/api/seller${sub}`, guard: sellerGuard, file: path.basename(file) });
       if (!args.includes('sellerOnly')) routes.push({ method, path: `/api/admin/store${sub}`, guard: { staff: 'store.manage' }, file: path.basename(file) });
     }
@@ -105,6 +105,9 @@ beforeAll(async () => {
   const ordersRole = await builtInRole(ctx.prisma, storeId, 'ORDERS');
   await ctx.prisma.sellerMember.create({ data: { storeId, userId: sellerStaff.id, role: 'STAFF', storeRoleId: ordersRole.id } });
   actors.sellerStaff = { user: sellerStaff, kind: 'seller', role: 'STAFF', permissions: storeRoleDefaults.ORDERS.permissions };
+  const coOwner = await person('seller-co-owner');
+  await ctx.prisma.sellerMember.create({ data: { storeId, userId: coOwner.id, role: 'STAFF', coOwner: true, storeRoleId: ordersRole.id } });
+  actors.sellerCoOwner = { user: coOwner, kind: 'seller', role: 'STAFF', coOwner: true, permissions: storePermissionKeys };
   actors.bizOwner = { agent: biz.agent, kind: 'business', role: 'OWNER' };
   for (const role of ['ADMIN', 'APPROVER', 'BUYER', 'FINANCE']) {
     const u = await person(`biz-${role.toLowerCase()}`);
@@ -134,7 +137,7 @@ function admitted(actor, guard) {
   if (guard === 'auth') return true;
   if (guard === 'anyStaff') return actor.kind === 'staff';
   if (guard.staff) return actor.kind === 'staff' && can(actor.role, guard.staff);
-  if (guard.seller) return actor.kind === 'seller' && (guard.seller === 'any' || actor.role === 'OWNER' || (guard.seller !== 'owner' && actor.permissions.includes(guard.seller)));
+  if (guard.seller) return actor.kind === 'seller' && (guard.seller === 'any' || actor.role === 'OWNER' || (guard.seller === 'team' && actor.coOwner) || (guard.seller !== 'owner' && actor.permissions.includes(guard.seller)));
   if ('business' in guard) return actor.kind === 'business' && (guard.business === null || orgCan(actor.role, guard.business));
   return true;
 }
@@ -159,7 +162,7 @@ describe('route guards', () => {
   });
 
   it('every role is admitted or refused exactly as its permissions say', async () => {
-    const order = ['guest', 'customer', 'SUPPORT', 'FINANCE', 'OPERATIONS', 'sellerStaff', 'sellerOwner', 'bizFinance', 'bizBuyer', 'bizApprover', 'bizAdmin', 'bizOwner', 'ADMIN'];
+    const order = ['guest', 'customer', 'SUPPORT', 'FINANCE', 'OPERATIONS', 'sellerStaff', 'sellerCoOwner', 'sellerOwner', 'bizFinance', 'bizBuyer', 'bizApprover', 'bizAdmin', 'bizOwner', 'ADMIN'];
     const mismatches = [];
     // Every route — public ones too — must never answer with a server error, whoever calls it with whatever ids.
     const crashes = [];

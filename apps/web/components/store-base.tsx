@@ -30,7 +30,7 @@ export function useStoreCan() {
   return (permission: string) => ownStore || store?.role === 'OWNER' || (store?.permissions ?? []).includes(permission);
 }
 
-/** True for the store's owner (the bank account, payouts and the team are theirs alone). */
+/** True for the store's owner (the bank account and handing over the store are theirs alone). */
 export function useIsStoreOwner() {
   const ownStore = useIsOwnStore();
   const store = useActiveStore();

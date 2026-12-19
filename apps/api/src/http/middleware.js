@@ -116,7 +116,7 @@ export function publicUser(user, session) {
   withoutPausedTeams(user);
   const roles = (user.roles ?? []).map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
   const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role, roleName: orgRoles[m.role].name, permissions: orgPermissions[m.role] }));
-  const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null, permissions: storeMemberPermissions(m) }));
+  const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role, roleName: storeRoleName(m), coOwner: Boolean(m.coOwner), permissions: storeMemberPermissions(m) }));
   return {
     id: user.id, name: user.name, email: user.email, phone: user.phone, avatarUrl: user.avatarUrl ?? null, emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt, marketingOptIn: user.marketingOptIn,
@@ -141,8 +141,11 @@ export const requireStaff = (capability) => (req, _res, next) => {
   next();
 };
 
-/** Resolves the store the user is working in. Pass { owner: true } for owner-only actions; { approved: false } to allow pending stores. */
-export const requireSeller = ({ owner = false, approved = true } = {}) => (req, _res, next) => {
+/** What a store member is called: Owner, Co-owner, or their role's name. */
+export const storeRoleName = (m) => (m.role === 'OWNER' ? 'Owner' : m.coOwner ? 'Co-owner' : m.storeRole?.name ?? null);
+
+/** Resolves the store the user is working in. Pass { owner: true } for owner-only actions; { team: true } for running the team (the owner and co-owners); { approved: false } to allow pending stores. */
+export const requireSeller = ({ owner = false, team = false, approved = true } = {}) => (req, _res, next) => {
   if (!req.user) throw new DomainError('Please sign in to continue', 401);
   const memberships = req.user.sellerMemberships;
   if (!memberships.length) throw new DomainError('A seller account is required', 403);
@@ -156,7 +159,7 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
   if (approved && m.store.status !== 'APPROVED') {
     throw new DomainError(m.store.status === 'PENDING' ? 'Your seller application is awaiting approval' : 'This store isn’t active. Contact seller support.', 403);
   }
-  if (owner && m.role !== 'OWNER') throw new DomainError('Only the store owner can manage this', 403);
+  if ((owner && m.role !== 'OWNER') || (team && m.role !== 'OWNER' && !m.coOwner)) throw new DomainError('Only the store owner can manage this', 403);
   req.store = m.store;
   req.storeId = m.storeId;
   req.sellerRole = m.role;
@@ -167,7 +170,7 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
 
 /** What a store member may do: every store permission for the owner, otherwise their role's permissions. */
 export function storeMemberPermissions(m) {
-  return m.role === 'OWNER' ? [...storePermissionKeys] : normalizeStorePermissions(m.storeRole?.permissions ?? []);
+  return m.role === 'OWNER' || m.coOwner ? [...storePermissionKeys] : normalizeStorePermissions(m.storeRole?.permissions ?? []);
 }
 
 const STORE_REFUSAL = {

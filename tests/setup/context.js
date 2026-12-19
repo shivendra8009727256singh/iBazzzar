@@ -24,7 +24,7 @@ export const postal = { line1: '12 Commerce Street', city: 'Pune', state: 'Mahar
 
 // platformFeePaise: most tests check totals without IBazzzar's platform fee, so it is off unless a test asks for it
 // (the product default is ₹15, see services/settings.js; tests/platform-fee.test.js covers it).
-export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0, registrationsPerHour = 10_000, platformFeePaise = 0 } = {}) {
+export async function createContext({ demo = true, payments = 'demo', fetchImpl, trustProxy = 0, registrationsPerHour = 10_000, platformFeePaise = 0, rateLimitScale } = {}) {
   const base = inject('databaseBaseUrl');
   const name = `t_${randomUUID().replace(/-/g, '')}`;
   const admin = new pg.Client({ connectionString: `${base}/postgres` });
@@ -49,7 +49,7 @@ export async function createContext({ demo = true, payments = 'demo', fetchImpl,
   };
   const files = new Map();
   const config = {
-    origin: ORIGIN, production: false, demoPayments: payments === 'demo', encryptionKey: 'a'.repeat(64), trustProxy, registrationsPerHour,
+    origin: ORIGIN, production: false, demoPayments: payments === 'demo', encryptionKey: 'a'.repeat(64), trustProxy, registrationsPerHour, rateLimitScale,
   };
   const app = createApp({
     prisma, config,

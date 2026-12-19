@@ -10,6 +10,7 @@ import type { Order, User } from '@/lib/types';
 import { cn, formatDate } from '@/lib/format';
 import { OrderRow } from '@/components/order-bits';
 import { MyInvitations, PausedTeams } from '@/components/team-invitations';
+import { OwnershipOffers } from '@/components/ownership';
 import { Avatar } from '@/components/profile-photo';
 import { useSession } from '@/components/providers';
 import { Alert, Button, Empty, Skeleton, StatusBadge } from '@/components/ui';
@@ -69,6 +70,7 @@ function Overview() {
       )}
 
       <PausedTeams teams={u.pausedTeams} />
+      <OwnershipOffers />
       <MyInvitations />
 
       <div className="grid gap-3 md:gap-4 grid-cols-2 xl:grid-cols-4">

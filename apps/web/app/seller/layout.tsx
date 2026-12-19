@@ -10,7 +10,7 @@ import { Empty } from '@/components/ui';
 import { PausedTeams } from '@/components/team-invitations';
 import { TeamScope } from '@/components/team-scope';
 
-// `needs`: the store permission a page needs ('owner' for the owner's pages). Pages without it are for every member.
+// `needs`: the store permission a page needs ('team' for the owner and co-owners). Pages without it are for every member.
 const NAV = [
   { href: '/seller', label: 'Overview', icon: LayoutDashboard, exact: true },
   { href: '/seller/products', label: 'Products & stock', icon: Boxes, needs: 'products.view' },
@@ -21,7 +21,7 @@ const NAV = [
   { href: '/seller/purchase-orders', label: 'Purchase orders', icon: FileCheck2, needs: 'b2b.view' },
   { href: '/seller/payments', label: 'Payments', icon: Wallet, needs: 'finance.view' },
   { href: '/seller/reviews', label: 'Reviews', icon: Star, needs: 'reviews.view' },
-  { href: '/seller/team', label: 'Team & roles', icon: Users, needs: 'owner' },
+  { href: '/seller/team', label: 'Team & roles', icon: Users, needs: 'team' },
   { href: '/seller/settings', label: 'Store settings', icon: Settings },
 ];
 
@@ -43,7 +43,7 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
   const { user } = useSession();
   const activeStore = user?.stores.find((s) => s.id === user.activeStoreId) ?? user?.stores[0];
   // Team members see only the pages their role allows, so no menu item leads to a refusal.
-  const allowed = (needs?: string) => !needs || activeStore?.role === 'OWNER' || (needs !== 'owner' && (activeStore?.permissions ?? []).includes(needs));
+  const allowed = (needs?: string) => !needs || activeStore?.role === 'OWNER' || (needs === 'team' ? !!activeStore?.coOwner : (activeStore?.permissions ?? []).includes(needs));
   const nav = NAV.filter((n) => allowed(n.needs));
   const section = NAV.filter((n) => (n.exact ? pathname === n.href : pathname.startsWith(n.href))).at(-1);
   // Adding or editing a product is more than seeing the list.

@@ -13,6 +13,7 @@ import { registerCart } from './modules/cart.js';
 import { registerOrders } from './modules/orders.js';
 import { registerBusiness } from './modules/business.js';
 import { registerBusinessFinance } from './modules/business-finance.js';
+import { registerOwnership } from './modules/ownership.js';
 import { registerSeller } from './modules/seller.js';
 import { registerCommunity } from './modules/community.js';
 import { registerAccount } from './modules/account.js';
@@ -109,6 +110,7 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
   registerOrders(app, ctx);
   registerBusiness(app, ctx);
   registerBusinessFinance(app, ctx);
+  registerOwnership(app, ctx);
   registerSeller(app, ctx);
   registerCommunity(app, ctx);
   registerAccount(app, ctx);

@@ -58,7 +58,7 @@ export async function notifyStoreOwners(db, storeId, message, { permission } = {
   }
   const members = await db.sellerMember.findMany({
     // Paused members aren't told about the store's work until they are resumed.
-    where: { storeId, OR: [{ role: 'OWNER' }, ...(permission ? [{ pausedAt: null, storeRole: { permissions: { has: permission } } }] : [])] },
+    where: { storeId, OR: [{ role: 'OWNER' }, { coOwner: true, pausedAt: null }, ...(permission ? [{ pausedAt: null, storeRole: { permissions: { has: permission } } }] : [])] },
     select: { userId: true },
   });
   for (const { userId } of members) await notify(db, userId, message);

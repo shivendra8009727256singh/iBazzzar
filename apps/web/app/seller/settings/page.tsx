@@ -7,10 +7,11 @@ import Link from 'next/link';
 import { Landmark, LogOut, ShieldCheck, Users } from 'lucide-react';
 import { api, patch, put, post } from '@/lib/api';
 import { PostalFields, type Postal } from '@/components/business-fields';
-import { useStoreCan } from '@/components/store-base';
+import { formatDateTime } from '@/lib/format';
+import { useActiveStore, useStoreCan } from '@/components/store-base';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, PageHeader, Spinner, Textarea, useFormErrors } from '@/components/ui';
 
-type Store = { name: string; description: string; legalName: string; gstin: string | null; contactPhone: string; pickupAddress: Postal; codEnabled: boolean; handlingDays: number; role: string; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; bankName: string | null; verified: boolean } | null };
+type Store = { name: string; description: string; legalName: string; gstin: string | null; contactPhone: string; pickupAddress: Postal; codEnabled: boolean; handlingDays: number; role: string; payoutHoldUntil: string | null; payoutAccount: { accountHolder: string; accountLast4: string; ifsc: string; bankName: string | null; verified: boolean } | null };
 
 /** Staff can leave the store they were invited to. */
 function LeaveStore() {
@@ -30,10 +31,12 @@ function LeaveStore() {
 export default function SellerSettingsPage() {
   const { data, refetch } = useQuery({ queryKey: ['seller-overview'], queryFn: () => api<{ store: Store }>('/seller/overview') });
   const owner = data?.store.role === 'OWNER';
+  const activeStore = useActiveStore();
+  const runsTeam = owner || !!activeStore?.coOwner;
   // The store profile: the owner and roles allowed to change settings. The bank account: the owner alone.
   const canEdit = useStoreCan()('settings.manage');
   const [form, setForm] = useState<Partial<Store> | null>(null);
-  const [bank, setBank] = useState({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '' });
+  const [bank, setBank] = useState({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '', password: '' });
   const [busy, setBusy] = useState<string | null>(null);
   const storeErr = useFormErrors();
   const bankErr = useFormErrors();
@@ -46,7 +49,7 @@ export default function SellerSettingsPage() {
   };
   const saveBank = async () => {
     setBusy('bank'); bankErr.clear();
-    try { await put('/seller/payout-account', bank); toast.success('Bank account saved. Finance will verify it before the first payout.'); setBank({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '' }); refetch(); } catch (e) { bankErr.set(e); } finally { setBusy(null); }
+    try { await put('/seller/payout-account', bank); toast.success('Bank account saved. Finance will verify it before the first payout.'); setBank({ accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '', password: '' }); refetch(); } catch (e) { bankErr.set(e); } finally { setBusy(null); }
   };
   return (
     <>
@@ -70,7 +73,8 @@ export default function SellerSettingsPage() {
           {data.store.payoutAccount ? (
             <p className="text-[15px]">{data.store.payoutAccount.accountHolder} · ••••{data.store.payoutAccount.accountLast4} · {data.store.payoutAccount.ifsc} {data.store.payoutAccount.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="warning">Awaiting verification</Badge>}</p>
           ) : <Alert tone="warning">No bank account yet. Payouts can’t be made until you add one.</Alert>}
-          <p className="text-sm text-muted flex items-center gap-1.5"><ShieldCheck size={15} className="text-forest" />The account number is encrypted. Only the last four digits are ever shown. Changing it requires re-verification.</p>
+          <p className="text-sm text-muted flex items-center gap-1.5"><ShieldCheck size={15} className="text-forest" />The account number is encrypted. Only the last four digits are ever shown. Changing it needs your password, stops payouts for 48 hours, and the new account has to be verified.</p>
+          {data.store.payoutHoldUntil && <Alert tone="info" title="Payouts are waiting">The owner or bank account changed recently, so payouts can be made after {formatDateTime(data.store.payoutHoldUntil)}.</Alert>}
           {bankErr.message && <Alert>{bankErr.message}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Account holder name" error={bankErr.field('accountHolder')}><Input value={bank.accountHolder} onChange={(e) => setBank({ ...bank, accountHolder: e.target.value })} /></Field>
@@ -78,16 +82,18 @@ export default function SellerSettingsPage() {
             <Field label="Account number" error={bankErr.field('accountNumber')}><Input inputMode="numeric" autoComplete="off" value={bank.accountNumber} onChange={(e) => setBank({ ...bank, accountNumber: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Confirm account number" error={bankErr.field('confirmAccountNumber')}><Input inputMode="numeric" autoComplete="off" value={bank.confirmAccountNumber} onChange={(e) => setBank({ ...bank, confirmAccountNumber: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Bank name (optional)"><Input value={bank.bankName} onChange={(e) => setBank({ ...bank, bankName: e.target.value })} /></Field>
+            <Field label="Your IBazzzar password" error={bankErr.field('password')}><Input type="password" autoComplete="current-password" value={bank.password} onChange={(e) => setBank({ ...bank, password: e.target.value })} /></Field>
           </div>
           <Button className="justify-self-start" loading={busy === 'bank'} onClick={saveBank}>{data.store.payoutAccount ? 'Replace bank account' : 'Save bank account'}</Button>
         </section>}
 
-        {owner ? (
+        {runsTeam && (
           <section className="card card-pad flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="text-lg flex items-center gap-2"><Users size={18} />Team & roles</h2><p className="text-sm text-muted">Invite people to help run the store and choose what each of them can do.</p></div>
             <Link href="/seller/team" className="btn btn-outline">Manage team</Link>
           </section>
-        ) : <LeaveStore />}
+        )}
+        {!owner && <LeaveStore />}
       </div>
     </>
   );

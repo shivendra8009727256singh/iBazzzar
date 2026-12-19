@@ -472,6 +472,7 @@ model Organization {
   departments      OrgDepartment[]
   verifications    OrganizationVerification[]
   approvalPolicy   BusinessApprovalPolicy?
+  transfers        OwnershipTransfer[]
   addresses        Address[]
   rfqs             Rfq[]
   purchaseOrders   PurchaseOrder[]
@@ -641,6 +642,8 @@ model SellerStore {
   commissionBps   Int?
   payoutHold      Boolean        @default(false)
   payoutHoldReason String?
+  /// No payout before this moment: set for 48 hours when the owner or the bank account changes.
+  payoutHoldUntil DateTime?      @db.Timestamptz(3)
   handlingDays    Int            @default(2)
   termsAcceptedAt DateTime       @db.Timestamptz(3)
   demo            Boolean        @default(false)
@@ -661,6 +664,7 @@ model SellerStore {
   media           MediaAsset[]
   invoiceSequences InvoiceSequence[]
   roles           StoreRole[]
+  transfers       OwnershipTransfer[]
 
   @@index([status])
   @@map("seller_stores")
@@ -673,6 +677,8 @@ model SellerMember {
   userId      String      @db.Uuid
   role        SellerRole
   storeRoleId String?     @db.Uuid
+  /// Can do everything in the store except change the bank account, hand it over, or act on the owner and co-owners.
+  coOwner     Boolean     @default(false)
   addedBy     String?     @db.Uuid
   /// The owner paused this member: they keep their place but can't open the team until resumed. Never the owner.
   pausedAt     DateTime? @db.Timestamptz(3)
@@ -729,6 +735,37 @@ model SellerVerification {
 }
 
 /// Bank details are encrypted with AES-256-GCM (APP_ENCRYPTION_KEY). Only the last four digits are readable.
+enum TransferStatus {
+  CODE_SENT
+  WAITING
+  COMPLETED
+  DECLINED
+  CANCELLED
+}
+
+/// Handing a store or a business account to a new owner (services/ownership.js).
+model OwnershipTransfer {
+  id             String         @id @default(uuid()) @db.Uuid
+  storeId        String?        @db.Uuid
+  organizationId String?        @db.Uuid
+  fromUserId     String         @db.Uuid
+  toUserId       String         @db.Uuid
+  status         TransferStatus @default(CODE_SENT)
+  /// sha256 of the code emailed to the owner.
+  codeHash       String?
+  codeAttempts   Int            @default(0)
+  expiresAt      DateTime       @db.Timestamptz(3)
+  completedAt    DateTime?      @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  store          SellerStore?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  organization   Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, status])
+  @@index([organizationId, status])
+  @@index([toUserId, status])
+  @@map("ownership_transfers")
+}
+
 model SellerPayoutAccount {
   storeId           String      @id @db.Uuid
   accountHolder     String

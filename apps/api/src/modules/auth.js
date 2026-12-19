@@ -4,6 +4,7 @@ import {
   accountRegisterSchema, loginSchema, passwordChangeSchema, passwordResetSchema, contextSchema,
   businessProfileSchema, sellerProfileSchema, invitationJoinSchema,
 } from '../../../../packages/validation/src/index.js';
+import { cancelAllFrom as cancelHandovers } from '../services/ownership.js';
 import * as staffInvitations from '../services/staff-invitations.js';
 import * as invitations from '../services/invitations.js';
 import { randomInt, timingSafeEqual } from 'node:crypto';
@@ -417,6 +418,7 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       await tx.user.update({ where: { id: t.userId }, data: { passwordHash, failedLogins: 0, lockedUntil: null } });
       await tx.passwordResetToken.deleteMany({ where: { userId: t.userId } });
       await tx.session.deleteMany({ where: { userId: t.userId } });
+      await cancelHandovers(tx, t.userId);
       await audit(tx, { actorId: t.userId, action: 'user.password-reset', entityType: 'user', entityId: t.userId });
     });
     res.json({ ok: true, message: 'Password updated. Sign in with your new password.' });
@@ -431,6 +433,7 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
       await tx.session.deleteMany({ where: { userId: req.user.id, id: { not: req.session.id } } });
       // Browsers signed out here are forgotten too, so signing in from one of them again raises a new-sign-in alert.
       await tx.knownDevice.deleteMany({ where: { userId: req.user.id, ...(req.session.deviceId ? { id: { not: req.session.deviceId } } : {}) } });
+      await cancelHandovers(tx, req.user.id);
       await audit(tx, { actorId: req.user.id, action: 'user.password-changed', entityType: 'user', entityId: req.user.id });
     });
     res.json({ ok: true, message: 'Password updated. Other devices were signed out.' });

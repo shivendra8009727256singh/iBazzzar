@@ -35,7 +35,7 @@ export const capabilitiesFor = (roles) => [...new Set((Array.isArray(roles) ? ro
 export const orgPermissions = {
   // policy.manage: the company's approval limit. With activity.view it stays with the owner, so an Admin can neither
   // loosen the approval rule for themselves nor act unseen.
-  OWNER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view', 'policy.manage', 'activity.view'],
+  OWNER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view', 'policy.manage', 'activity.view', 'ownership.transfer'],
   ADMIN: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'team.manage', 'settings.manage', 'orders.view'],
   APPROVER: ['rfq.create', 'quote.decide', 'po.approve', 'po.checkout', 'orders.view'],
   BUYER: ['rfq.create', 'quote.decide', 'po.checkout', 'orders.view'],
@@ -94,6 +94,6 @@ export function normalizeStorePermissions(list) {
 /** What a store member may do: everything for the owner, otherwise their role's permissions. */
 export function storeMemberCan(member, permission) {
   if (!member) return false;
-  if (member.role === 'OWNER') return true;
+  if (member.role === 'OWNER' || member.coOwner) return true;
   return (member.permissions ?? []).includes(permission);
 }

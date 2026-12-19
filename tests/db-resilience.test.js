@@ -67,12 +67,17 @@ describe('against a database user allowed only one connection', () => {
     await admin.query(`CREATE DATABASE ${db} TEMPLATE ibazzzar_template`);
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'pw' CONNECTION LIMIT 1`);
     await admin.query(`GRANT CONNECT ON DATABASE ${db} TO ${role}`);
+    const owner = new pg.Client({ connectionString: `${base}/${db}` });
+    await owner.connect();
+    await owner.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+    await owner.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${role}`);
+    await owner.end();
     const u = new URL(`${base}/${db}`);
     u.username = role; u.password = 'pw';
     url = u.toString();
   });
   afterAll(async () => {
-    await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`); // its grants go with it
     await admin.query(`DROP ROLE IF EXISTS ${role}`);
     await admin.end();
   });
@@ -81,8 +86,10 @@ describe('against a database user allowed only one connection', () => {
     // The pool may open 4, the database allows 1: three of four simultaneous queries find no slot at first.
     const prisma = createPrisma({ databaseUrl: url, poolSize: 4 });
     try {
-      const results = await Promise.all([1, 2, 3, 4].map((n) => prisma.$queryRawUnsafe(`SELECT ${n}::int AS n, pg_sleep(0.05)::text AS slept`)));
-      expect(results.map((r) => r[0].n)).toEqual([1, 2, 3, 4]);
+      // Reads, as in the app: when the server refuses a connection, its "too many connections" message can be lost and
+      // only a closed connection seen (common on Windows). Reads are tried again after that too; raw SQL never is.
+      const results = await Promise.all([1, 2, 3, 4].map(() => prisma.category.count()));
+      expect(results.every((n) => Number.isInteger(n))).toBe(true);
     } finally { await prisma.$disconnect(); }
   });
 
