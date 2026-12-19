@@ -72,6 +72,8 @@ const BUSINESS = {
   'purchase-order.ordered': ['purchasing', 'Placed the order for purchase order {x}'],
   'order.created': ['purchasing', 'Placed order {x}'],
   'order.cancelled.customer': ['purchasing', 'Cancelled order {x}'],
+  'order.cancelled': ['purchasing', 'Cancelled order {x}'],
+  'return.requested': ['purchasing', 'Asked to return items from order {x}'],
   'business.invitation-sent': ['team', 'Invited {x}'],
   'business.invitation-resent': ['team', 'Sent the invitation to {x} again'],
   'business.invitation-accepted': ['team', 'Joined the team'],

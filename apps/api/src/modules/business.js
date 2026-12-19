@@ -10,6 +10,7 @@ import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
 import { assertMayManage, committedThisMonth, limitsOf, mayApprove } from '../services/org-limits.js';
+import { handles } from '../services/org-access.js';
 import * as teamMembers from '../services/team-members.js';
 import { creditSummary } from '../services/b2b-finance.js';
 import { processDocument, sendPrivateFile, MAX_DOCUMENT_BYTES } from '../services/media.js';
@@ -63,6 +64,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       prisma.order.aggregate({ where: { organizationId: orgId, status: { not: 'CANCELLED' }, paymentStatus: { in: ['PAID', 'ON_TERMS'] } }, _sum: { totalPaise: true } }),
     ]);
     const credit = await creditSummary(prisma, orgId);
+    const canOpen = await handles(prisma, orgId, { userId: req.user.id, role: req.orgRole });
     // Limits are between a member and the people who manage the team.
     const manages = orgCan(req.orgRole, 'team.manage');
     const used = await committedThisMonth(prisma, orgId, manages ? members.map((x) => x.userId) : [req.user.id]);
@@ -76,8 +78,8 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       members: members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, role: x.role, since: x.createdAt, departmentId: x.departmentId, lastActiveAt: x.lastActiveAt, pausedAt: x.pausedAt, ...limits(x) })),
       rfqs: rfqs.map((r) => ({ id: r.id, number: r.number, title: r.title, status: r.status, createdAt: r.createdAt, items: r._count.items, sellers: r._count.requests, quotes: r.requests.filter((q) => q.quotation && q.quotation.status !== 'REQUESTED').length })),
       purchaseOrders: pos.map((p) => poView({ ...p, store: stores.get(p.storeId) })),
-      // As on the orders page: the delivery address only on your own orders.
-      orders: orders.map((x) => ({ ...customerOrder(x), address: x.userId === req.user.id ? x.shippingAddress : null, mine: x.userId === req.user.id })),
+      // As on the orders page: the delivery address only on orders you may open (services/org-access.js).
+      orders: orders.map((x) => ({ ...customerOrder(x), address: canOpen(x.userId) ? x.shippingAddress : null, mine: x.userId === req.user.id, canOpen: canOpen(x.userId) })),
     });
   });
 
@@ -189,13 +191,14 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     ]);
     const stores = await storesOf(rows.map((p) => p.storeId));
     const me = await member(req);
+    const canOpen = await handles(prisma, req.organizationId, { userId: req.user.id, role: req.orgRole });
     const people = new Map((await prisma.user.findMany({ where: { id: { in: rows.flatMap((p) => [p.requestedBy, p.approvedBy].filter(Boolean)) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
     res.json({
       purchaseOrders: rows.map((p) => ({
         ...poView({ ...p, store: stores.get(p.storeId) }),
         requestedByName: people.get(p.requestedBy), approvedByName: p.approvedBy ? people.get(p.approvedBy) : null,
         // Teammates see that an order exists; only its owner sees the order link (address and payment are personal).
-        order: p.order ? { id: p.order.userId === req.user.id ? p.order.id : null, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus } : null,
+        order: p.order ? { id: canOpen(p.order.userId) ? p.order.id : null, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus } : null,
         canApprove: p.status === 'PENDING_APPROVAL' && orgCan(req.orgRole, 'po.approve') && (p.requestedBy !== req.user.id || req.orgRole === 'OWNER'),
         // Too large for this person to approve (they may still reject it).
         aboveMyLimit: p.status === 'PENDING_APPROVAL' && orgCan(req.orgRole, 'po.approve') && !mayApprove(me, m(p.totalPaise)),
@@ -264,6 +267,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
   app.post('/api/business/leave', requireBusiness(), async (req, res) => {
     if (req.orgRole === 'OWNER') throw new DomainError('The owner can’t leave the business account. Hand it over to someone first.', 409);
     await transaction(prisma, async (tx) => {
+      await teamMembers.withdrawInvitationsBy(tx, { kind: 'business', teamId: req.organizationId, userId: req.user.id, actorId: req.user.id });
       await tx.organizationMember.delete({ where: { organizationId_userId: { organizationId: req.organizationId, userId: req.user.id } } });
       await tx.session.updateMany({ where: { userId: req.user.id, activeOrganizationId: req.organizationId }, data: { activeOrganizationId: null } });
       await audit(tx, { actorId: req.user.id, action: 'organization.member-left', entityType: 'organization', entityId: req.organizationId });
@@ -285,6 +289,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       const team = await teamName(tx, req.organizationId);
       const entry = { actorId: req.user.id, entityType: 'organization', entityId: req.organizationId };
       if (role !== row.role) {
+        if (!orgCan(role, 'team.manage')) await teamMembers.withdrawInvitationsBy(tx, { kind: 'business', teamId: req.organizationId, userId, actorId: req.user.id });
         await audit(tx, { ...entry, action: 'organization.member-role', metadata: { userId, from: row.role, role } });
         await notify(tx, userId, { title: 'Your role changed', body: `You are now ${/^[AEIOU]/.test(orgRoles[role].name) ? 'an' : 'a'} ${orgRoles[role].name} at ${team}: ${orgRoles[role].description.toLowerCase()}.`, link: '/business' });
       }
@@ -326,7 +331,9 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: paging.skip, take: paging.take, include: { items: true, user: { select: { id: true, name: true } } } }),
       prisma.order.count({ where }),
     ]);
-    // Organisation history: amounts and status for everyone, but addresses only on your own orders.
-    res.json({ orders: rows.map((o) => ({ ...customerOrder(o), address: o.userId === req.user.id ? o.shippingAddress : null, placedBy: o.user.name, mine: o.userId === req.user.id })), total, page: paging.page, pages: Math.max(1, Math.ceil(total / paging.take)) });
+    // Organisation history: amounts and status for everyone, but addresses only on orders you may open: your own and, for
+    // the owner and Admins, those of people no longer on the team.
+    const canOpen = await handles(prisma, req.organizationId, { userId: req.user.id, role: req.orgRole });
+    res.json({ orders: rows.map((o) => ({ ...customerOrder(o), address: canOpen(o.userId) ? o.shippingAddress : null, placedBy: o.user.name, mine: o.userId === req.user.id, canOpen: canOpen(o.userId) })), total, page: paging.page, pages: Math.max(1, Math.ceil(total / paging.take)) });
   });
 }

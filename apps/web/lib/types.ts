@@ -52,7 +52,7 @@ export type Order = {
   history: { status: string; note: string | null; at: string; parcelId: string | null }[];
   returns: { id: string; parcelId: string; status: string; reason: string; note: string | null; refundPaise: number; createdAt: string }[];
   refunds: { id: string; amountPaise: number; status: string; reason: string; createdAt: string; processedAt: string | null }[];
-  placedBy?: string; mine?: boolean;
+  placedBy?: string; mine?: boolean; canOpen?: boolean;
 };
 export type PaymentInfo = { required: boolean; method: string; provider: 'razorpay' | 'demo' | null; dueAt: string | null };
 

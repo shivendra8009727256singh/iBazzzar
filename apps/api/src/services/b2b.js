@@ -2,7 +2,7 @@
 // confirmation → order. Prices on the order always come from the frozen PO snapshot, never from the browser.
 import { DomainError, gstSplit, stateCode, SERVICE_GST_BPS, orgCan, money } from '../../../../packages/shared/src/index.js';
 import { toPaise } from '../lib/db.js';
-import { audit, notify, notifyStoreOwners, notifyOrgApprovers } from '../lib/audit.js';
+import { audit, notifyBuyer, notifyOrgApprovers, notifyStoreOwners } from '../lib/audit.js';
 import { nextNumber } from '../lib/sequence.js';
 import { loadListings, sellableListingWhere } from './catalog.js';
 import { createOrder, creditOutstanding } from './orders.js';
@@ -94,7 +94,7 @@ export async function submitQuote(tx, { storeId, user, rfqId, input }) {
     },
   });
   await tx.rfq.update({ where: { id: rfq.id }, data: { status: 'QUOTED' } });
-  await notify(tx, rfq.userId, { title: quotation.currentRevision > 1 ? 'Revised quotation received' : 'Quotation received', body: `A seller quoted ${money(subtotal + input.shippingPaise)} for ${rfq.title}.`, link: `/business/rfqs/${rfq.id}` });
+  await notifyBuyer(tx, rfq, { title: quotation.currentRevision > 1 ? 'Revised quotation received' : 'Quotation received', body: `A seller quoted ${money(subtotal + input.shippingPaise)} for ${rfq.title}.`, link: `/business/rfqs/${rfq.id}` });
   await audit(tx, { actorId: user.id, action: 'quote.submitted', entityType: 'quotation', entityId: quotation.id, metadata: { revision: revision.revision } });
   return { quotation, revision };
 }
@@ -104,7 +104,7 @@ export async function postMessage(tx, { rfqId, storeId, author, side, body }) {
   if (!request) throw new DomainError('Conversation not found', 404);
   const message = await tx.rfqMessage.create({ data: { rfqId, storeId, authorId: author.id, authorSide: side, body } });
   if (side === 'BUYER') await notifyStoreOwners(tx, storeId, { title: 'Buyer replied', body: request.rfq.title, link: '/seller/rfqs' }, { permission: 'b2b.view' });
-  else await notify(tx, request.rfq.userId, { title: 'Seller replied', body: request.rfq.title, link: `/business/rfqs/${rfqId}` });
+  else await notifyBuyer(tx, request.rfq, { title: 'Seller replied', body: request.rfq.title, link: `/business/rfqs/${rfqId}` });
   await audit(tx, { actorId: author.id, action: 'quote.message-sent', entityType: 'rfq', entityId: rfqId });
   return message;
 }
@@ -189,7 +189,7 @@ export async function decidePurchaseOrder(tx, { member, user, poId, decision, no
   await tx.purchaseOrderHistory.create({ data: { purchaseOrderId: po.id, status: decision, actorId: user.id, note: note ?? null } });
   await tx.businessApprovalRequest.updateMany({ where: { purchaseOrderId: po.id, decidedBy: null }, data: { decidedBy: user.id, decision, note: note ?? null, decidedAt: new Date() } });
   if (decision === 'APPROVED') await notifyStoreOwners(tx, po.storeId, { title: 'Purchase order received', body: `${po.number} awaits your confirmation.`, link: '/seller/purchase-orders' }, { permission: 'b2b.view' });
-  await notify(tx, po.requestedBy, { title: `Purchase order ${decision.toLowerCase()}`, body: `${po.number} was ${decision.toLowerCase()}${note ? `: ${note}` : '.'}`, link: '/business/purchase-orders' });
+  await notifyBuyer(tx, { userId: po.requestedBy, organizationId: po.organizationId }, { title: `Purchase order ${decision.toLowerCase()}`, body: `${po.number} was ${decision.toLowerCase()}${note ? `: ${note}` : '.'}`, link: '/business/purchase-orders' });
   await audit(tx, { actorId: user.id, action: `purchase-order.${decision.toLowerCase()}`, entityType: 'purchase_order', entityId: po.id, metadata: { note } });
   return updated;
 }
@@ -200,7 +200,7 @@ export async function sellerConfirmPo(tx, { storeId, user, poId }) {
   if (po.status !== 'APPROVED') throw new DomainError('Only approved purchase orders can be confirmed', 409);
   const updated = await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: 'CONFIRMED_BY_SELLER' } });
   await tx.purchaseOrderHistory.create({ data: { purchaseOrderId: po.id, status: 'CONFIRMED_BY_SELLER', actorId: user.id } });
-  await notify(tx, po.requestedBy, { title: 'Seller confirmed your purchase order', body: `${po.number} is confirmed. You can now place the order.`, link: '/business/purchase-orders' });
+  await notifyBuyer(tx, { userId: po.requestedBy, organizationId: po.organizationId }, { title: 'Seller confirmed your purchase order', body: `${po.number} is confirmed. You can now place the order.`, link: '/business/purchase-orders' });
   await audit(tx, { actorId: user.id, action: 'purchase-order.seller-confirmed', entityType: 'purchase_order', entityId: po.id });
   return updated;
 }

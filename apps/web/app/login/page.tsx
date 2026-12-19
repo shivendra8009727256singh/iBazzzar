@@ -3,13 +3,13 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff } from 'lucide-react';
 import { post } from '@/lib/api';
 import { loginDestination } from '@/lib/login-destination';
 import type { User } from '@/lib/types';
 import { AuthShell } from '@/components/auth-shell';
 import { TwoStepCodeForm, type SignInChallenge } from '@/components/two-step';
 import { Alert, Button, Field, Input, useFormErrors } from '@/components/ui';
+import { PasswordInput } from '@/components/password-input';
 
 function LoginForm() {
   const router = useRouter();
@@ -17,7 +17,6 @@ function LoginForm() {
   const qc = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<SignInChallenge | null>(null);
   const errors = useFormErrors();
@@ -52,10 +51,7 @@ function LoginForm() {
         {errors.message && <Alert>{errors.message}</Alert>}
         <Field label="Email" required error={errors.field('email')}><Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
         <Field label="Password" required error={errors.field('password')}>
-          <div className="relative">
-            <Input type={show ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required className="pr-12" />
-            <button type="button" onClick={() => setShow(!show)} className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-muted" aria-label={show ? 'Hide password' : 'Show password'}>{show ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-          </div>
+          <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </Field>
         <div className="flex justify-end -mt-1"><Link href="/reset-password" className="link text-sm">Forgot password?</Link></div>
         <Button size="lg" loading={busy}>Sign in</Button>

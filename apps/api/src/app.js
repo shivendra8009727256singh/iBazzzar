@@ -75,6 +75,9 @@ export function createApp({ prisma, config, mailer, storage, payments, shipping,
     // anyone from using it to check addresses in bulk (an office signing up its whole team still fits).
     register: limiter({ windowMs: 60 * 60_000, limit: (config.registrationsPerHour ?? 20) * scale, store: store('register') }),
     adminLogin: limiter({ windowMs: 15 * 60_000, limit: 10 * scale, store: store('admin-login') }),
+    // Opening and answering invitation links. Apart from signing in, so a team joining from one office can still sign in
+    // (the links can't be guessed: 64 random characters).
+    invitation: limiter({ windowMs: 15 * 60_000, limit: 100 * scale, store: store('invitation') }),
     reset: limiter({ windowMs: 15 * 60_000, limit: 10 * scale, store: store('reset') }),
     checkout: limiter({ windowMs: 60_000, limit: 20 * scale, store: store('checkout') }),
     write: limiter({ windowMs: 60_000, limit: 30 * scale, store: store('write') }),

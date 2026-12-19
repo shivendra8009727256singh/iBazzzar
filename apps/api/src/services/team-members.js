@@ -31,6 +31,19 @@ export async function setPaused(tx, { kind, teamId, teamName, userId, actor, act
   return updated;
 }
 
+/**
+ * Ends the invitations a person sent and nobody has answered yet, when they can no longer manage the team. Otherwise
+ * someone on the way out could invite a second address of their own and come back.
+ */
+export async function withdrawInvitationsBy(tx, { kind, teamId, userId, actorId }) {
+  const team = kind === 'store' ? { storeId: teamId } : { organizationId: teamId };
+  const open = await tx.teamInvitation.findMany({ where: { ...team, invitedBy: userId, status: 'PENDING' }, select: { id: true } });
+  for (const { id } of open) {
+    const { count } = await tx.teamInvitation.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'REVOKED', respondedAt: new Date(), tokenHash: null } });
+    if (count) await audit(tx, { actorId, action: `${kind}.invitation-revoked`, entityType: entity(kind), entityId: teamId, metadata: { invitationId: id }, ...team });
+  }
+}
+
 /** Removes a member (never the owner). Their sessions stop working in the team at once; they are told. */
 export async function remove(tx, { kind, teamId, teamName, userId, actor, actorRole = 'OWNER' }) {
   if (userId === actor.id) throw new DomainError('You can’t remove yourself. The owner stays with the team.', 409);
@@ -38,6 +51,7 @@ export async function remove(tx, { kind, teamId, teamName, userId, actor, actorR
   if (member && member.role !== 'OWNER') assertMayActOn(kind, actorRole, member);
   const { count } = await table(tx, kind).deleteMany({ where: { ...(kind === 'store' ? { storeId: teamId } : { organizationId: teamId }), userId, role: { not: 'OWNER' } } });
   if (!count) throw new DomainError('Team member not found', 404);
+  await withdrawInvitationsBy(tx, { kind, teamId, userId, actorId: actor.id });
   await leaveActiveTeam(tx, { kind, teamId, userId });
   await audit(tx, { actorId: actor.id, action: kind === 'store' ? 'seller.staff-removed' : 'organization.member-removed', entityType: entity(kind), entityId: teamId, metadata: { userId } });
   await notify(tx, userId, { title: 'You were removed from a team', body: `${actor.name} removed you from ${teamName}. Your own IBazzzar account stays as it is.`, link: '/account' });

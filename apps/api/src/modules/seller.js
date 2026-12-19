@@ -578,6 +578,7 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
   app.post(`${base}/leave`, sellerOnly, anyStatus, async (req, res) => {
     if (req.sellerRole === 'OWNER') throw new DomainError('The owner can’t leave the store. Hand it over to someone first.', 409);
     await transaction(prisma, async (tx) => {
+      await teamMembers.withdrawInvitationsBy(tx, { kind: 'store', teamId: req.storeId, userId: req.user.id, actorId: req.user.id });
       await tx.sellerMember.delete({ where: { storeId_userId: { storeId: req.storeId, userId: req.user.id } } });
       await tx.session.updateMany({ where: { userId: req.user.id, activeStoreId: req.storeId }, data: { activeStoreId: null } });
       await audit(tx, { actorId: req.user.id, action: 'seller.staff-left', entityType: 'store', entityId: req.storeId });

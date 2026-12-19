@@ -2,12 +2,13 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, ShieldCheck, Lock } from 'lucide-react';
+import { ShieldCheck, Lock } from 'lucide-react';
 import { post } from '@/lib/api';
 import type { User } from '@/lib/types';
 import { Logo } from '@/components/logo';
 import { TwoStepCodeForm, type SignInChallenge } from '@/components/two-step';
 import { Alert, Button, Field, Input, useFormErrors } from '@/components/ui';
+import { PasswordInput } from '@/components/password-input';
 
 /** Separate sign-in for the single Admin account. Other accounts are refused here, and this account is refused on /login. */
 export default function AdminLoginPage() {
@@ -15,7 +16,6 @@ export default function AdminLoginPage() {
   const qc = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<SignInChallenge | null>(null);
   const errors = useFormErrors();
@@ -51,10 +51,7 @@ export default function AdminLoginPage() {
             {errors.message && <Alert>{errors.message}</Alert>}
             <Field label="Email" required error={errors.field('email')}><Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
             <Field label="Password" required error={errors.field('password')}>
-              <div className="relative">
-                <Input type={show ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="pr-12" />
-                <button type="button" onClick={() => setShow(!show)} className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-muted" aria-label={show ? 'Hide password' : 'Show password'}>{show ? <EyeOff size={18} /> : <Eye size={18} />}</button>
-              </div>
+              <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             </Field>
             <Button size="lg" loading={busy}><Lock size={16} />Sign in to the console</Button>
             <p className="text-[13px] text-muted">Sessions end after 12 hours. Five wrong passwords lock the account for 15 minutes. The password is managed with the server’s admin script, not by email reset.</p>

@@ -64,6 +64,21 @@ export async function notifyStoreOwners(db, storeId, message, { permission } = {
   for (const { userId } of members) await notify(db, userId, message);
 }
 
+/**
+ * Who should hear about something this person did for a company: they themselves while they're on the team, otherwise the
+ * owner and Admins. Without a company it is always the person.
+ */
+export async function contactsFor(db, userId, organizationId) {
+  if (!organizationId) return [userId];
+  if (await db.organizationMember.findFirst({ where: { organizationId, userId, pausedAt: null }, select: { userId: true } })) return [userId];
+  return (await db.organizationMember.findMany({ where: { organizationId, role: { in: ['OWNER', 'ADMIN'] }, pausedAt: null }, select: { userId: true } })).map((m) => m.userId);
+}
+
+/** notify() for news about a company's buying (see contactsFor). */
+export async function notifyBuyer(db, { userId, organizationId }, message) {
+  for (const id of await contactsFor(db, userId, organizationId)) await notify(db, id, message);
+}
+
 /** Notifies the people of a business account who can approve a purchase of `totalPaise` (any size when left out). */
 export async function notifyOrgApprovers(db, organizationId, message, { except, totalPaise = 0 } = {}) {
   const people = await db.organizationMember.findMany({

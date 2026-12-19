@@ -11,6 +11,7 @@ import { quote } from '../services/pricing.js';
 import * as orders from '../services/orders.js';
 import { getSetting } from '../services/settings.js';
 import { overLimit } from '../services/org-limits.js';
+import { assertCanHandleOrder, ownOrdersWhere } from '../services/org-access.js';
 import { publicQuote } from './cart.js';
 
 const money = (v) => toPaise(v);
@@ -135,7 +136,7 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
   // ───────────── Customer orders ─────────────
   app.get('/api/orders', requireAuth, async (req, res) => {
     const paging = pageParams(req.query, { size: 10, max: 50 });
-    const where = { userId: req.user.id, ...(req.query.status ? { status: String(req.query.status) } : {}) };
+    const where = { ...ownOrdersWhere(req.user), ...(req.query.status ? { status: String(req.query.status) } : {}) };
     const [rows, total] = await Promise.all([
       prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: paging.skip, take: paging.take, include: { items: true, sellerOrders: { include: { store: { select: { name: true, slug: true } } } } } }),
       prisma.order.count({ where }),
@@ -146,7 +147,7 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
   async function ownOrder(req) {
     const id = uuid.parse(req.params.id);
     const order = await prisma.order.findUnique({ where: { id }, include: orderDetailInclude });
-    if (!order || order.userId !== req.user.id) throw new DomainError('Order not found', 404);
+    await assertCanHandleOrder(prisma, order, req.user.id);
     return order;
   }
 
@@ -161,11 +162,11 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
     const id = uuid.parse(req.params.id);
     const { reason } = z.object({ reason: z.string().trim().max(200).optional() }).parse(req.body ?? {});
     await transaction(prisma, async (tx) => {
-      const o = await tx.order.findUnique({ where: { id }, select: { userId: true, status: true } });
-      if (!o || o.userId !== req.user.id) throw new DomainError('Order not found', 404);
-      if (o.status === 'AWAITING_PAYMENT') return orders.cancelUnpaid(tx, id, { actorId: req.user.id, ownerId: req.user.id, note: 'Cancelled by customer' });
+      const o = await tx.order.findUnique({ where: { id }, select: { userId: true, organizationId: true, status: true } });
+      await assertCanHandleOrder(tx, o, req.user.id);
+      if (o.status === 'AWAITING_PAYMENT') return orders.cancelUnpaid(tx, id, { actorId: req.user.id, ownerId: o.userId, note: 'Cancelled by customer' });
       // Paid online, cash on delivery or bank transfer: allowed until a parcel ships; online payments are refunded.
-      return orders.customerCancel(tx, id, { ownerId: req.user.id, reason });
+      return orders.customerCancel(tx, id, { ownerId: o.userId, actorId: req.user.id, reason });
     });
     res.json({ order: customerOrder(await prisma.order.findUnique({ where: { id }, include: orderDetailInclude })) });
   });
@@ -177,7 +178,11 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
       reason: z.string().trim().min(10, 'Please tell the seller what went wrong (at least 10 characters)').max(1000),
       items: z.array(z.object({ orderItemId: uuid, quantity: z.number().int().min(1).max(10000) })).max(50).optional(),
     }).parse(req.body);
-    const ret = await transaction(prisma, (tx) => orders.requestReturn(tx, { user: req.user, orderId: id, sellerOrderId: input.parcelId, items: input.items, reason: input.reason }));
+    const ret = await transaction(prisma, async (tx) => {
+      const o = await tx.order.findUnique({ where: { id }, select: { userId: true, organizationId: true } });
+      await assertCanHandleOrder(tx, o, req.user.id);
+      return orders.requestReturn(tx, { user: req.user, ownerId: o.userId, orderId: id, sellerOrderId: input.parcelId, items: input.items, reason: input.reason });
+    });
     res.status(201).json({ return: { id: ret.id, status: ret.status, refundPaise: money(ret.refundPaise) } });
   });
 
@@ -219,9 +224,11 @@ export function registerOrders(app, { prisma, config, payments, limits, logger }
   });
 
   app.get('/api/account/returns', requireAuth, async (req, res) => {
+    const { OR } = ownOrdersWhere(req.user);
+    const companyStill = { OR };
     const [returns, refunds] = await Promise.all([
-      prisma.returnRequest.findMany({ where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, take: 50, include: { order: { select: { number: true } }, items: { include: { orderItem: { select: { name: true, image: true } } } } } }),
-      prisma.refund.findMany({ where: { order: { userId: req.user.id } }, orderBy: { createdAt: 'desc' }, take: 50, include: { order: { select: { number: true } } } }),
+      prisma.returnRequest.findMany({ where: { userId: req.user.id, order: companyStill }, orderBy: { createdAt: 'desc' }, take: 50, include: { order: { select: { number: true } }, items: { include: { orderItem: { select: { name: true, image: true } } } } } }),
+      prisma.refund.findMany({ where: { order: ownOrdersWhere(req.user) }, orderBy: { createdAt: 'desc' }, take: 50, include: { order: { select: { number: true } } } }),
     ]);
     res.json({
       returns: returns.map((r) => ({ id: r.id, orderId: r.orderId, orderNumber: r.order.number, status: r.status, reason: r.reason, note: r.note, refundPaise: money(r.refundPaise), createdAt: r.createdAt, items: r.items.map((i) => ({ name: i.orderItem.name, image: i.orderItem.image, quantity: i.quantity })) })),

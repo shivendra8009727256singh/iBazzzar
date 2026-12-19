@@ -3,7 +3,7 @@
 import { Prisma } from '@prisma/client';
 import { DomainError, money } from '../../../../packages/shared/src/index.js';
 import { toPaise } from '../lib/db.js';
-import { notify } from '../lib/audit.js';
+import { contactsFor, notify, notifyBuyer } from '../lib/audit.js';
 import { notifyCustomer } from '../lib/email.js';
 
 const DAY = 86_400_000;
@@ -211,8 +211,8 @@ export async function runB2bReminders(prisma, now = new Date()) {
     }[kind];
     const sent = await prisma.$transaction(async (tx) => {
       if (!(await claim(tx, kind, o.id))) return false;
-      await notifyCustomer(tx, o.userId, { kind: `b2b.${kind}`, title: text[0], body: text[1], link: '/business/credit' });
-      const leads = await tx.organizationMember.findMany({ where: { organizationId: o.organizationId, role: { in: ['OWNER', 'ADMIN', 'APPROVER', 'FINANCE'] }, userId: { not: o.userId }, pausedAt: null }, select: { userId: true } });
+      await notifyCustomer(tx, o.userId, { organizationId: o.organizationId, kind: `b2b.${kind}`, title: text[0], body: text[1], link: '/business/credit' });
+      const leads = await tx.organizationMember.findMany({ where: { organizationId: o.organizationId, role: { in: ['OWNER', 'ADMIN', 'APPROVER', 'FINANCE'] }, userId: { notIn: await contactsFor(tx, o.userId, o.organizationId) }, pausedAt: null }, select: { userId: true } });
       for (const l of leads) await notify(tx, l.userId, { title: text[0], body: text[1], link: '/business/credit' });
       return true;
     });
@@ -221,7 +221,7 @@ export async function runB2bReminders(prisma, now = new Date()) {
 
   const quotes = await prisma.quotation.findMany({
     where: { status: 'OPEN' },
-    select: { id: true, store: { select: { name: true } }, request: { select: { rfq: { select: { id: true, title: true, userId: true, status: true } } } }, revisions: { orderBy: { revision: 'desc' }, take: 1, select: { id: true, validUntil: true, totalPaise: true } } },
+    select: { id: true, store: { select: { name: true } }, request: { select: { rfq: { select: { id: true, title: true, userId: true, organizationId: true, status: true } } } }, revisions: { orderBy: { revision: 'desc' }, take: 1, select: { id: true, validUntil: true, totalPaise: true } } },
     take: 1000,
   });
   for (const q of quotes) {
@@ -232,14 +232,14 @@ export async function runB2bReminders(prisma, now = new Date()) {
       const done = await prisma.$transaction(async (tx) => {
         const { count } = await tx.quotation.updateMany({ where: { id: q.id, status: 'OPEN' }, data: { status: 'EXPIRED' } });
         if (!count) return false;
-        if (await claim(tx, 'quote.expired', rev.id)) await notify(tx, rfq.userId, { title: 'Quotation expired', body: `${q.store.name}’s quote for “${rfq.title}” has expired. Ask them for a fresh quote in the conversation.`, link: `/business/rfqs/${rfq.id}` });
+        if (await claim(tx, 'quote.expired', rev.id)) await notifyBuyer(tx, rfq, { title: 'Quotation expired', body: `${q.store.name}’s quote for “${rfq.title}” has expired. Ask them for a fresh quote in the conversation.`, link: `/business/rfqs/${rfq.id}` });
         return true;
       });
       if (done) result.quotesExpired++;
     } else if (rev.validUntil.getTime() - now.getTime() <= DAY) {
       const sent = await prisma.$transaction(async (tx) => {
         if (!(await claim(tx, 'quote.expiring', rev.id))) return false;
-        await notifyCustomer(tx, rfq.userId, { kind: 'b2b.quote-expiring', title: 'Quotation expires soon', body: `${q.store.name}’s quote of ${money(toPaise(rev.totalPaise))} for “${rfq.title}” expires within 24 hours. Accept it or ask for an extension.`, link: `/business/rfqs/${rfq.id}` });
+        await notifyCustomer(tx, rfq.userId, { organizationId: rfq.organizationId, kind: 'b2b.quote-expiring', title: 'Quotation expires soon', body: `${q.store.name}’s quote of ${money(toPaise(rev.totalPaise))} for “${rfq.title}” expires within 24 hours. Accept it or ask for an extension.`, link: `/business/rfqs/${rfq.id}` });
         return true;
       });
       if (sent) result.quoteReminders++;

@@ -405,3 +405,12 @@ The Admin invites people to Operations, Finance or Support from **Staff and perm
 - If an owner loses their account or can't be reached, there is no self-service way to move ownership; it needs a support process.
 - API: `GET/POST /api/seller/ownership`, `POST …/:id/confirm`, `DELETE …/:id` (the same under `/api/business`); `GET /api/account/ownership`, `POST …/:id/accept|decline`; `POST/DELETE /api/seller/staff/:userId/co-owner`; `PUT /api/seller/payout-account` takes `password`. Migration `202612200002_ownership` (additive).
 - Tests: `tests/ownership.test.js` (14), the role matrix (now with a co-owner), `tests/e2e/ownership.spec.js`.
+
+## Review across all seven team phases — 2026-12-19
+Each phase had passed its own tests; these gaps were between them (`tests/team-offboarding.test.js` failed on all of them before the fixes):
+- **A company's orders belong to the company** (`services/org-access.js`): someone who left, was removed or is paused can no longer open, cancel, return or list its orders. The owner and Admins take over the orders of people who are gone; orders of people still on the team stay with them.
+- **News about the company's buying** (quotations, purchase orders, parcels, refunds, due dates) goes to the owner and Admins once the buyer is gone, not to the former buyer.
+- **Invitations end with their sender**: when a business Admin or store co-owner is removed, leaves or loses that place, the invitations they sent stop working. Pausing someone doesn't end them.
+- **Opening invitation links** no longer counts towards the sign-in limit of everyone at the same address (its own limit: 100 in 15 minutes).
+- The business activity log now lists cancelling an unpaid order and asking for a return.
+- The password box on both sign-in pages is tied to its label (screen readers, clicking the label).

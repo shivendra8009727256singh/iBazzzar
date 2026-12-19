@@ -7,6 +7,7 @@ import { transaction } from '../lib/db.js';
 import { audit, notify } from '../lib/audit.js';
 import { assertPassword } from '../lib/security.js';
 import { emailHtml } from '../integrations/mailer.js';
+import { withdrawInvitationsBy } from '../services/team-members.js';
 import * as ownership from '../services/ownership.js';
 
 const MAX_CO_OWNERS = 3;
@@ -99,6 +100,7 @@ export function registerOwnership(app, { prisma, mailer, limits }) {
     await transaction(prisma, async (tx) => {
       const { count } = await tx.sellerMember.updateMany({ where: { storeId: req.storeId, userId, coOwner: true }, data: { coOwner: false } });
       if (!count) throw new DomainError('This person isn’t a co-owner', 404);
+      await withdrawInvitationsBy(tx, { kind: 'store', teamId: req.storeId, userId, actorId: req.user.id });
       await audit(tx, { actorId: req.user.id, action: 'seller.co-owner-removed', entityType: 'store', entityId: req.storeId, metadata: { userId } });
       await notify(tx, userId, { title: 'You’re no longer a co-owner', body: `At ${req.store.name} you work in your earlier role again.`, link: '/seller' });
     });

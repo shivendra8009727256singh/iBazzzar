@@ -17,7 +17,7 @@ type Overview = {
   metrics: { activeRfqs: number; quotesWaiting: number; pendingApprovals: number; spendPaise: number };
   rfqs: { id: string; number: string; title: string; status: string; createdAt: string; items: number; sellers: number; quotes: number }[];
   purchaseOrders: { id: string; number: string; status: string; sellerName: string; totalPaise: number; createdAt: string }[];
-  orders: (Order & { mine: boolean })[];
+  orders: (Order & { canOpen: boolean })[];
 };
 
 export default function BusinessOverview() {
@@ -53,7 +53,7 @@ export default function BusinessOverview() {
         </section>
       </div>
       <h2 className="text-lg mt-8 mb-3">Recent orders</h2>
-      {data.orders.length ? <div className="grid gap-3">{data.orders.map((x) => <OrderRow key={x.id} order={x} href={x.mine ? `/account/orders/${x.id}` : '/business/orders'} />)}</div> : <p className="text-muted">No business orders yet.</p>}
+      {data.orders.length ? <div className="grid gap-3">{data.orders.map((x) => <OrderRow key={x.id} order={x} href={x.canOpen ? `/account/orders/${x.id}` : '/business/orders'} />)}</div> : <p className="text-muted">No business orders yet.</p>}
     </>
   );
 }

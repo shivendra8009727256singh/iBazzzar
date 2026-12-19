@@ -3,7 +3,7 @@
 // queueEmail() writes a row in the same database transaction as the change it describes (an order confirmed,
 // a parcel shipped …), so an email is never sent for something that rolled back. dispatchEmails() sends pending
 // rows afterwards, retrying with back-off, and is safe to run from several API instances at once.
-import { notify } from './audit.js';
+import { contactsFor, notify } from './audit.js';
 
 let siteOrigin = process.env.WEB_ORIGIN || 'http://127.0.0.1:3000';
 /** Called once at start-up so links in emails point at the real site. */
@@ -44,10 +44,15 @@ export async function queueEmail(db, { userId = null, to = null, kind, subject, 
   return db.emailOutbox.create({ data: { userId, to: address, kind, subject, text, html } });
 }
 
-/** In-app notification plus the same message by email: used for the updates a customer must not miss. */
-export async function notifyCustomer(db, userId, { title, body, link = null, kind, lines, subject }) {
-  await notify(db, userId, { title, body, link });
-  await queueEmail(db, { userId, kind, subject: subject ?? title, heading: title, body, lines, cta: link ? { label: 'View details', link } : undefined });
+/**
+ * In-app notification plus the same message by email: used for the updates a customer must not miss. With `organizationId`
+ * (a company's order or request) it goes to whoever looks after it now, if that person is no longer on the team.
+ */
+export async function notifyCustomer(db, to, { title, body, link = null, kind, lines, subject, organizationId = null }) {
+  for (const userId of await contactsFor(db, to, organizationId)) {
+    await notify(db, userId, { title, body, link });
+    await queueEmail(db, { userId, kind, subject: subject ?? title, heading: title, body, lines, cta: link ? { label: 'View details', link } : undefined });
+  }
 }
 
 const BACKOFF_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3_600_000];

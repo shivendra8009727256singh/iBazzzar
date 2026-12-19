@@ -504,12 +504,12 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
   // The token in the emailed link is the credential: it identifies one pending invitation for one email address.
 
   /** What the join page shows. Answers 404 for an unknown or replaced link, without saying more. */
-  app.get('/api/invitations/:token', limits.auth, async (req, res) => {
+  app.get('/api/invitations/:token', limits.invitation, async (req, res) => {
     res.json({ invitation: await invitations.linkView(prisma, String(req.params.token), req.user) });
   });
 
   /** Joins with the signed-in account (its email must be the invited one). Switches the session to the new team. */
-  app.post('/api/invitations/:token/accept', limits.auth, requireAuth, async (req, res) => {
+  app.post('/api/invitations/:token/accept', limits.invitation, requireAuth, async (req, res) => {
     const out = await transaction(prisma, (tx) => invitations.acceptByToken(tx, { token: String(req.params.token), user: req.user }));
     await prisma.session.update({ where: { id: req.session.id }, data: out.storeId ? { activeStoreId: out.storeId } : { activeOrganizationId: out.organizationId } });
     res.json({ ok: true, kind: out.kind, user: await me(req.user.id, { ...req.session, ...(out.storeId ? { activeStoreId: out.storeId } : { activeOrganizationId: out.organizationId }) }) });
@@ -528,17 +528,17 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
   });
 
   /** Turns the invitation down. The owner is told. */
-  app.post('/api/invitations/:token/decline', limits.auth, async (req, res) => {
+  app.post('/api/invitations/:token/decline', limits.invitation, async (req, res) => {
     await transaction(prisma, (tx) => invitations.declineByToken(tx, { token: String(req.params.token) }));
     res.json({ ok: true });
   });
 
   // ───────────── Invitations to IBazzzar's staff ─────────────
   // None of these signs anyone in: after accepting, the person signs in with their password and the emailed code.
-  app.get('/api/staff-invitations/:token', limits.auth, async (req, res) => {
+  app.get('/api/staff-invitations/:token', limits.invitation, async (req, res) => {
     res.json({ invitation: await transaction(prisma, (tx) => staffInvitations.staffLinkView(tx, String(req.params.token), req.user)) });
   });
-  app.post('/api/staff-invitations/:token/accept', limits.auth, requireAuth, async (req, res) => {
+  app.post('/api/staff-invitations/:token/accept', limits.invitation, requireAuth, async (req, res) => {
     await transaction(prisma, (tx) => staffInvitations.acceptStaff(tx, { token: String(req.params.token), user: req.user }));
     res.clearCookie(SESSION_COOKIE, { ...cookieOptions(config), maxAge: undefined });
     res.json({ ok: true });
@@ -550,7 +550,7 @@ export function registerAuth(app, { prisma, config, mailer, limits }) {
     await transaction(prisma, (tx) => staffInvitations.joinStaffWithNewAccount(tx, { token: String(req.params.token), input, passwordHash, ip: req.ip }));
     res.status(201).json({ ok: true });
   });
-  app.post('/api/staff-invitations/:token/decline', limits.auth, async (req, res) => {
+  app.post('/api/staff-invitations/:token/decline', limits.invitation, async (req, res) => {
     await transaction(prisma, (tx) => staffInvitations.declineStaff(tx, { token: String(req.params.token) }));
     res.json({ ok: true });
   });

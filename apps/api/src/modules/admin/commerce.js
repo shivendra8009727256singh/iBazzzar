@@ -284,7 +284,7 @@ export function registerAdminCommerce(app, { prisma, payments, shipping, mailer,
       const updated = await tx.refund.updateMany({ where: { id, status: 'PENDING_PROVIDER' }, data: { status: 'PROCESSED', providerRef: reference, processedAt: new Date() } });
       if (!updated.count) throw new DomainError('This refund was already processed', 409);
       if (refund.returnId) await tx.returnRequest.updateMany({ where: { id: refund.returnId, status: 'RECEIVED' }, data: { status: 'REFUNDED' } });
-      await notifyCustomer(tx, refund.order.userId, { kind: 'refund.processed', title: 'Refund processed', body: `${money(m(refund.amountPaise))} for order ${refund.order.number} has been refunded. Banks usually take 5–7 working days to show it.`, link: `/account/orders/${refund.orderId}` });
+      await notifyCustomer(tx, refund.order.userId, { organizationId: refund.order.organizationId, kind: 'refund.processed', title: 'Refund processed', body: `${money(m(refund.amountPaise))} for order ${refund.order.number} has been refunded. Banks usually take 5–7 working days to show it.`, link: `/account/orders/${refund.orderId}` });
       await audit(tx, { actorId: req.user.id, action: `refund.processed.${input.mode.toLowerCase()}`, entityType: 'refund', entityId: id, metadata: { reference } });
     });
     res.json({ ok: true, reference });

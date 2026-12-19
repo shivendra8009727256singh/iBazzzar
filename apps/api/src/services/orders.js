@@ -152,7 +152,7 @@ export async function createOrder(tx, { user, organizationId = null, purchaseOrd
 
 async function announceConfirmed(tx, order) {
   const items = await tx.orderItem.findMany({ where: { orderId: order.id }, select: { name: true, variantLabel: true, quantity: true, totalPaise: true } });
-  await notifyCustomer(tx, order.userId, {
+  await notifyCustomer(tx, order.userId, { organizationId: order.organizationId,
     kind: 'order.confirmed', title: 'Order confirmed', subject: `Order ${order.number} confirmed`, link: `/account/orders/${order.id}`,
     body: `Thank you! Order ${order.number} is confirmed and with the seller. Total ${money(toPaise(order.totalPaise))}${order.paymentMethod === 'COD' ? ', to pay on delivery' : ''}.`,
     lines: items.map((i) => `${i.quantity} × ${i.name}${i.variantLabel && i.variantLabel !== 'Standard' ? ` (${i.variantLabel})` : ''} — ${money(toPaise(i.totalPaise))}`),
@@ -186,7 +186,7 @@ export async function applyPayment(tx, orderId, { paymentStatus, reference, acto
 
 // ───────────── Cancellation ─────────────
 
-async function cancelWhole(tx, order, { actorId, note }) {
+async function cancelWhole(tx, order, { actorId, note, byBuyer = false }) {
   await inventory.releaseReservations(tx, order.id);
   await releaseDealSupport(tx, order.items.filter((i) => order.sellerOrders.find((so) => so.id === i.sellerOrderId)?.status !== 'CANCELLED'));
   const redemption = await tx.couponRedemption.findUnique({ where: { orderId: order.id } });
@@ -197,7 +197,7 @@ async function cancelWhole(tx, order, { actorId, note }) {
   await tx.sellerOrder.updateMany({ where: { orderId: order.id }, data: { status: 'CANCELLED' } });
   const updated = await tx.order.update({ where: { id: order.id }, data: { status: 'CANCELLED', paymentDueAt: null } });
   await history(tx, order.id, 'CANCELLED', { note, actorId });
-  await audit(tx, { actorId, action: 'order.cancelled', entityType: 'order', entityId: order.id, metadata: { note } });
+  await audit(tx, { actorId, action: 'order.cancelled', entityType: 'order', entityId: order.id, metadata: { note }, ...(byBuyer && order.organizationId ? { organizationId: order.organizationId } : {}) });
   return updated;
 }
 
@@ -207,7 +207,7 @@ export async function cancelUnpaid(tx, orderId, { actorId, ownerId, note }) {
   if (!order || (ownerId && order.userId !== ownerId)) throw new DomainError('Order not found', 404);
   if (order.status === 'CANCELLED') return order;
   if (order.status !== 'AWAITING_PAYMENT') throw new DomainError('Only an unpaid order can be cancelled here. For a paid order, contact the seller or request a return.', 409);
-  return cancelWhole(tx, order, { actorId, note });
+  return cancelWhole(tx, order, { actorId, note, byBuyer: Boolean(ownerId) });
 }
 
 /** Customer cancels a COD order before any parcel has shipped. */
@@ -245,7 +245,7 @@ export async function expireUnpaid(prisma, at = new Date()) {
       const order = await lockOrder(tx, id);
       if (order?.status !== 'AWAITING_PAYMENT' || order.paymentDueAt > at) return;
       await cancelWhole(tx, order, { actorId: null, note: order.paymentMethod === 'BANK_TRANSFER' ? 'Bank transfer not received in time' : 'Payment window expired' });
-      await notifyCustomer(tx, order.userId, { kind: 'order.expired', title: 'Order expired', body: `Payment for ${order.number} wasn’t received in time, so the reserved stock was released.`, link: `/account/orders/${order.id}` });
+      await notifyCustomer(tx, order.userId, { organizationId: order.organizationId, kind: 'order.expired', title: 'Order expired', body: `Payment for ${order.number} wasn’t received in time, so the reserved stock was released.`, link: `/account/orders/${order.id}` });
       expired++;
     });
   }
@@ -304,7 +304,7 @@ export async function ship(tx, sellerOrderId, { storeId, actorId, booking }) {
   await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'SHIPPED' } });
   await history(tx, so.orderId, 'SHIPPED', { sellerOrderId: so.id, note: `${booking.carrier} · ${booking.trackingRef}`, actorId });
   await syncOrderStatus(tx, so.orderId, actorId);
-  await notifyCustomer(tx, so.order.userId, { kind: 'parcel.shipped', title: 'Your parcel is on its way', body: `Part of order ${so.order.number} shipped with ${booking.carrier} (tracking ${booking.trackingRef}).`, link: `/account/orders/${so.orderId}` });
+  await notifyCustomer(tx, so.order.userId, { organizationId: so.order.organizationId, kind: 'parcel.shipped', title: 'Your parcel is on its way', body: `Part of order ${so.order.number} shipped with ${booking.carrier} (tracking ${booking.trackingRef}).`, link: `/account/orders/${so.orderId}` });
   await audit(tx, { actorId, action: 'fulfilment.shipped', entityType: 'seller_order', entityId: so.id, metadata: { carrier: booking.carrier, trackingRef: booking.trackingRef } });
   return shipment;
 }
@@ -329,7 +329,7 @@ async function markDelivered(tx, sellerOrderId, { actorId }) {
   await history(tx, so.orderId, 'DELIVERED', { sellerOrderId: so.id, actorId });
   await syncOrderStatus(tx, so.orderId, actorId);
   await recordEarnings(tx, so);
-  await notifyCustomer(tx, so.order.userId, { kind: 'parcel.delivered', title: 'Delivered', body: `A parcel from order ${so.order.number} was delivered. We hope you love it.`, link: `/account/orders/${so.orderId}` });
+  await notifyCustomer(tx, so.order.userId, { organizationId: so.order.organizationId, kind: 'parcel.delivered', title: 'Delivered', body: `A parcel from order ${so.order.number} was delivered. We hope you love it.`, link: `/account/orders/${so.orderId}` });
 }
 
 /**
@@ -377,7 +377,7 @@ export async function sellerCancel(tx, sellerOrderId, { storeId, actorId, reason
     const fee = left === 0 ? await platformFeeBack(tx, order) : 0;
     await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + fee, reason: withFee(`Seller cancelled: ${reason}`, fee), returnId: null });
   }
-  await notifyCustomer(tx, order.userId, { kind: 'parcel.cancelled', title: 'Part of your order was cancelled', body: `The seller couldn’t fulfil part of order ${order.number}: ${reason}.${isPaidOnline(order) ? ' A refund has been initiated.' : ''}`, link: `/account/orders/${order.id}` });
+  await notifyCustomer(tx, order.userId, { organizationId: order.organizationId, kind: 'parcel.cancelled', title: 'Part of your order was cancelled', body: `The seller couldn’t fulfil part of order ${order.number}: ${reason}.${isPaidOnline(order) ? ' A refund has been initiated.' : ''}`, link: `/account/orders/${order.id}` });
   await audit(tx, { actorId, action: 'fulfilment.cancelled', entityType: 'seller_order', entityId: so.id, metadata: { reason } });
 }
 
@@ -385,11 +385,11 @@ export async function sellerCancel(tx, sellerOrderId, { storeId, actorId, reason
  * The customer cancels an order before any parcel has shipped. Stock goes back; money already received online is
  * refunded per parcel. Unpaid orders use cancelUnpaid instead.
  */
-export async function customerCancel(tx, orderId, { ownerId, reason }) {
+export async function customerCancel(tx, orderId, { ownerId, actorId = ownerId, reason }) {
   const order = await lockOrder(tx, orderId);
   if (!order || order.userId !== ownerId) throw new DomainError('Order not found', 404);
   if (order.status === 'CANCELLED') return order;
-  if (order.status === 'AWAITING_PAYMENT') return cancelUnpaid(tx, orderId, { actorId: ownerId, ownerId, note: 'Cancelled by customer' });
+  if (order.status === 'AWAITING_PAYMENT') return cancelUnpaid(tx, orderId, { actorId, ownerId, note: 'Cancelled by customer' });
   const live = order.sellerOrders.filter((so) => so.status !== 'CANCELLED');
   if (live.some((so) => !['PENDING', 'PACKED'].includes(so.status))) throw new DomainError('Part of this order has already shipped. You can return it once it’s delivered.', 409);
   const why = reason ? `Cancelled by customer: ${reason}` : 'Cancelled by customer';
@@ -400,18 +400,18 @@ export async function customerCancel(tx, orderId, { ownerId, reason }) {
     await restockSellerOrder(tx, order, so.id, 'Customer cancelled');
     await releaseDealSupport(tx, order.items.filter((i) => i.sellerOrderId === so.id));
     await tx.sellerOrder.update({ where: { id: so.id }, data: { status: 'CANCELLED' } });
-    await history(tx, orderId, 'CANCELLED', { sellerOrderId: so.id, note: why, actorId: ownerId });
+    await history(tx, orderId, 'CANCELLED', { sellerOrderId: so.id, note: why, actorId });
     if (isPaidOnline(order)) await createRefund(tx, { order, sellerOrder: so, amountPaise: toPaise(so.totalPaise) + extra, reason: withFee(why, extra), returnId: null });
     await notifyStoreOwners(tx, so.storeId, { title: 'Order cancelled by the customer', body: `Order ${order.number} was cancelled before dispatch. Don’t ship it.`, link: '/seller/orders' }, { permission: 'orders.view' });
   }
-  await syncOrderStatus(tx, orderId, ownerId);
+  await syncOrderStatus(tx, orderId, actorId);
   const redemption = await tx.couponRedemption.findUnique({ where: { orderId } });
   if (redemption) await tx.coupon.update({ where: { id: redemption.couponId }, data: { used: { decrement: 1 } } });
-  await notifyCustomer(tx, order.userId, {
+  await notifyCustomer(tx, order.userId, { organizationId: order.organizationId,
     kind: 'order.cancelled', title: 'Order cancelled', link: `/account/orders/${orderId}`,
     body: `Order ${order.number} has been cancelled.${isPaidOnline(order) ? ' Your refund has been initiated; banks usually take 5–7 working days to show it.' : ''}`,
   });
-  await audit(tx, { actorId: ownerId, action: 'order.cancelled.customer', entityType: 'order', entityId: orderId, metadata: { reason: reason ?? null, refunded: isPaidOnline(order) }, organizationId: order.organizationId });
+  await audit(tx, { actorId, action: 'order.cancelled.customer', entityType: 'order', entityId: orderId, metadata: { reason: reason ?? null, refunded: isPaidOnline(order) }, organizationId: order.organizationId });
   return tx.order.findUnique({ where: { id: orderId } });
 }
 
@@ -473,7 +473,7 @@ async function createRefund(tx, { order, sellerOrder, amountPaise, reason, retur
   if (order.paymentStatus !== 'DEMO_SIMULATED' && isPaidOnline(order)) {
     await tx.order.update({ where: { id: order.id }, data: { paymentStatus: total >= toPaise(order.totalPaise) ? 'REFUNDED' : 'PARTIALLY_REFUNDED' } });
   }
-  await notifyCustomer(tx, order.userId, { kind: 'refund.created', title: 'Refund initiated', body: `A refund of ${money(amountPaise)} for order ${order.number} has been initiated.`, link: `/account/orders/${order.id}` });
+  await notifyCustomer(tx, order.userId, { organizationId: order.organizationId, kind: 'refund.created', title: 'Refund initiated', body: `A refund of ${money(amountPaise)} for order ${order.number} has been initiated.`, link: `/account/orders/${order.id}` });
   return refund;
 }
 
@@ -506,7 +506,7 @@ export async function recordTermsPayment(tx, orderId, { reference, actorId }) {
   const updated = await tx.order.update({ where: { id: orderId }, data: { paymentStatus: 'PAID', paymentRef: reference, paidAt: new Date() } });
   await history(tx, orderId, 'TERMS_PAID', { note: `Payment received (${reference})`, actorId });
   await audit(tx, { actorId, action: 'payment.terms-received', entityType: 'order', entityId: orderId, metadata: { reference } });
-  await notifyCustomer(tx, order.userId, { kind: 'payment.received', title: 'Payment received', body: `We’ve recorded payment for ${order.number}. Thank you.`, link: `/account/orders/${orderId}` });
+  await notifyCustomer(tx, order.userId, { organizationId: order.organizationId, kind: 'payment.received', title: 'Payment received', body: `We’ve recorded payment for ${order.number}. Thank you.`, link: `/account/orders/${orderId}` });
   return updated;
 }
 
@@ -519,9 +519,9 @@ export async function creditOutstanding(tx, organizationId) {
 // ───────────── Returns ─────────────
 
 /** Customer asks to return delivered items from one seller's parcel. */
-export async function requestReturn(tx, { user, orderId, sellerOrderId, items, reason }) {
+export async function requestReturn(tx, { user, ownerId = user.id, orderId, sellerOrderId, items, reason }) {
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
-  if (!order || order.userId !== user.id) throw new DomainError('Order not found', 404);
+  if (!order || order.userId !== ownerId) throw new DomainError('Order not found', 404);
   const so = await lockSellerOrder(tx, sellerOrderId);
   if (so.orderId !== order.id) throw new DomainError('Order not found', 404);
   if (so.status !== 'DELIVERED') throw new DomainError('Returns open once the parcel is delivered', 409);
@@ -550,7 +550,7 @@ export async function requestReturn(tx, { user, orderId, sellerOrderId, items, r
     data: { orderId: order.id, sellerOrderId: so.id, userId: user.id, reason, refundPaise, items: { create: lines.map(({ item, quantity }) => ({ orderItemId: item.id, quantity })) } },
   });
   await notifyStoreOwners(tx, so.storeId, { title: 'Return requested', body: `A customer asked to return items from order ${order.number}.`, link: '/seller/returns' }, { permission: 'returns.manage' });
-  await audit(tx, { actorId: user.id, action: 'return.requested', entityType: 'return', entityId: ret.id, metadata: { refundPaise } });
+  await audit(tx, { actorId: user.id, action: 'return.requested', entityType: 'return', entityId: ret.id, metadata: { refundPaise }, organizationId: order.organizationId });
   return ret;
 }
 
@@ -570,9 +570,10 @@ export async function decideReturn(tx, returnId, { storeId, actorId, decision, n
   const r = await lockReturn(tx, returnId, storeId);
   if (r.status !== 'REQUESTED') throw new DomainError('This return has already been decided', 409);
   await tx.returnRequest.update({ where: { id: r.id }, data: { status: decision, decidedBy: actorId, note: note ?? null } });
+  const { organizationId } = await tx.order.findUnique({ where: { id: r.orderId }, select: { organizationId: true } });
   await notifyCustomer(tx, r.userId, decision === 'APPROVED'
-    ? { kind: 'return.approved', title: 'Return approved', body: 'Please pack the items. The seller will arrange collection, and your refund starts once they receive them.', link: `/account/orders/${r.orderId}` }
-    : { kind: 'return.declined', title: 'Return declined', body: note || 'Your return request was declined. Contact support if you need help.', link: `/account/orders/${r.orderId}` });
+    ? { organizationId, kind: 'return.approved', title: 'Return approved', body: 'Please pack the items. The seller will arrange collection, and your refund starts once they receive them.', link: `/account/orders/${r.orderId}` }
+    : { organizationId, kind: 'return.declined', title: 'Return declined', body: note || 'Your return request was declined. Contact support if you need help.', link: `/account/orders/${r.orderId}` });
   await audit(tx, { actorId, action: `return.${decision.toLowerCase()}`, entityType: 'return', entityId: r.id, metadata: { note } });
 }
 
