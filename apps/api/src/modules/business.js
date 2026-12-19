@@ -4,10 +4,11 @@ import { DomainError } from '../../../../packages/shared/src/index.js';
 import { rfqSchema, messageSchema, poCheckoutSchema, uuid } from '../../../../packages/validation/src/index.js';
 import { requireBusiness } from '../http/middleware.js';
 import { transaction, toPaise } from '../lib/db.js';
-import { audit } from '../lib/audit.js';
+import { audit, notify } from '../lib/audit.js';
 import { pageParams } from '../lib/http.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
+import * as teamMembers from '../services/team-members.js';
 import { creditSummary } from '../services/b2b-finance.js';
 import { processDocument, sendPrivateFile, MAX_DOCUMENT_BYTES } from '../services/media.js';
 import { customerOrder, orderDetailInclude } from './orders.js';
@@ -27,6 +28,12 @@ export const poView = (p) => ({
   createdAt: p.createdAt, history: p.history?.map((h) => ({ status: h.status, note: h.note, at: h.createdAt, actorId: h.actorId })) ?? [],
   order: p.order ? { id: p.order.id, number: p.order.number, status: p.order.status, paymentStatus: p.order.paymentStatus, mine: undefined } : null,
 });
+
+/** The name a business account goes by. */
+async function teamName(db, organizationId) {
+  const o = await db.organization.findUnique({ where: { id: organizationId }, select: { legalName: true, tradeName: true } });
+  return o.tradeName || o.legalName;
+}
 
 export function registerBusiness(app, { prisma, storage, config, payments, limits }) {
   const member = (req) => b2b.requireMembership(prisma, req.user.id, req.organizationId);
@@ -55,7 +62,7 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
       organization: { ...organization, creditLimitPaise: m(organization.creditLimitPaise), approvalThresholdPaise: m(policy?.thresholdPaise ?? 0) },
       role: req.orgRole,
       metrics: { activeRfqs, quotesWaiting, pendingApprovals, spendPaise: m(spend._sum.totalPaise ?? 0) },
-      members: members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, role: x.role, since: x.createdAt, departmentId: x.departmentId })),
+      members: members.map((x) => ({ id: x.user.id, name: x.user.name, email: x.user.email, role: x.role, since: x.createdAt, departmentId: x.departmentId, lastActiveAt: x.lastActiveAt, pausedAt: x.pausedAt })),
       rfqs: rfqs.map((r) => ({ id: r.id, number: r.number, title: r.title, status: r.status, createdAt: r.createdAt, items: r._count.items, sellers: r._count.requests, quotes: r.requests.filter((q) => q.quotation && q.quotation.status !== 'REQUESTED').length })),
       purchaseOrders: pos.map((p) => poView({ ...p, store: stores.get(p.storeId) })),
       orders: orders.map(customerOrder),
@@ -250,18 +257,27 @@ export function registerBusiness(app, { prisma, storage, config, payments, limit
     const { role } = z.object({ role: z.enum(['BUYER', 'APPROVER']) }).parse(req.body);
     const userId = uuid.parse(req.params.userId);
     if (userId === req.user.id) throw new DomainError('You can’t change your own role', 409);
-    const row = await prisma.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId } } });
-    if (!row || row.role === 'OWNER') throw new DomainError('Member not found', 404);
-    await prisma.organizationMember.update({ where: { organizationId_userId: { organizationId: req.organizationId, userId } }, data: { role } });
-    await audit(prisma, { actorId: req.user.id, action: 'organization.member-role', entityType: 'organization', entityId: req.organizationId, metadata: { userId, role } });
+    await transaction(prisma, async (tx) => {
+      const row = await tx.organizationMember.findUnique({ where: { organizationId_userId: { organizationId: req.organizationId, userId } } });
+      if (!row || row.role === 'OWNER') throw new DomainError('Member not found', 404);
+      if (row.role === role) return;
+      await tx.organizationMember.update({ where: { organizationId_userId: { organizationId: req.organizationId, userId } }, data: { role } });
+      await audit(tx, { actorId: req.user.id, action: 'organization.member-role', entityType: 'organization', entityId: req.organizationId, metadata: { userId, from: row.role, role } });
+      await notify(tx, userId, { title: 'Your role changed', body: `You are now ${role === 'APPROVER' ? 'an approver' : 'a buyer'} at ${await teamName(tx, req.organizationId)}.`, link: '/business' });
+    });
     res.json({ ok: true });
   });
+  /** Pauses a buyer or approver (they keep their role but can't open the business account until resumed), or resumes them. */
+  const setPaused = async (req, res, paused) => {
+    const userId = uuid.parse(req.params.userId);
+    const m = await transaction(prisma, async (tx) => teamMembers.setPaused(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user, paused }));
+    res.json({ ok: true, pausedAt: m.pausedAt });
+  };
+  app.post('/api/business/members/:userId/pause', requireBusiness('team.manage'), async (req, res) => setPaused(req, res, true));
+  app.post('/api/business/members/:userId/resume', requireBusiness('team.manage'), async (req, res) => setPaused(req, res, false));
   app.delete('/api/business/members/:userId', requireBusiness('team.manage'), async (req, res) => {
     const userId = uuid.parse(req.params.userId);
-    if (userId === req.user.id) throw new DomainError('The owner can’t be removed', 409);
-    const { count } = await prisma.organizationMember.deleteMany({ where: { organizationId: req.organizationId, userId, role: { not: 'OWNER' } } });
-    if (!count) throw new DomainError('Member not found', 404);
-    await audit(prisma, { actorId: req.user.id, action: 'organization.member-removed', entityType: 'organization', entityId: req.organizationId, metadata: { userId } });
+    await transaction(prisma, async (tx) => teamMembers.remove(tx, { kind: 'business', teamId: req.organizationId, teamName: await teamName(tx, req.organizationId), userId, actor: req.user }));
     res.json({ ok: true });
   });
   app.patch('/api/business/settings', requireBusiness('settings.manage'), async (req, res) => {

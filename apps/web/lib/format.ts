@@ -39,3 +39,15 @@ export const PAYMENT_TEXT: Record<string, string> = {
   UNPAID: 'Unpaid', PAID: 'Paid', COD_PENDING: 'Pay on delivery', COD_COLLECTED: 'Paid on delivery', BANK_TRANSFER_PENDING: 'Awaiting bank transfer',
   ON_TERMS: 'On credit terms', DEMO_SIMULATED: 'Paid', REFUNDED: 'Refunded', PARTIALLY_REFUNDED: 'Partly refunded',
 };
+
+/** "Active now", "Active 12 min ago", "Active 3 hours ago", then a date. The server refreshes it every 5 minutes. */
+export function lastActive(value: string | Date) {
+  const min = Math.floor((Date.now() - new Date(value).getTime()) / 60_000);
+  if (min < 5) return 'Active now';
+  if (min < 60) return `Active ${min} min ago`;
+  if (min < 24 * 60) {
+    const hours = Math.floor(min / 60);
+    return `Active ${hours} hour${hours === 1 ? '' : 's'} ago`;
+  }
+  return `Last active ${formatDateTime(value)}`;
+}

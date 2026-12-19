@@ -18,6 +18,7 @@ import * as inventory from '../services/inventory.js';
 import * as b2b from '../services/b2b.js';
 import * as invitations from '../services/invitations.js';
 import * as storeRolesSvc from '../services/store-roles.js';
+import * as teamMembers from '../services/team-members.js';
 import { shipmentFlow } from '../integrations/shipping.js';
 import { getSetting } from '../services/settings.js';
 import { poView } from './business.js';
@@ -411,7 +412,10 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
       storeRolesSvc.storeRoles(prisma, req.storeId),
     ]);
     res.json({
-      staff: rows.map((r) => ({ id: r.user.id, name: r.user.name, email: r.user.email, avatarUrl: r.user.avatarUrl, role: r.role, roleId: r.storeRole?.id ?? null, roleName: r.role === 'OWNER' ? 'Owner' : r.storeRole?.name ?? null, since: r.createdAt })),
+      staff: rows.map((r) => ({
+        id: r.user.id, name: r.user.name, email: r.user.email, avatarUrl: r.user.avatarUrl, role: r.role, roleId: r.storeRole?.id ?? null,
+        roleName: r.role === 'OWNER' ? 'Owner' : r.storeRole?.name ?? null, since: r.createdAt, lastActiveAt: r.lastActiveAt, pausedAt: r.pausedAt,
+      })),
       invitations: pending.map(invitations.invitationView),
       roles: roles.map(({ id, name, builtIn }) => ({ id, name, builtIn })),
     });
@@ -545,11 +549,36 @@ function mountStoreRoutes(app, { prisma, storage, shipping, config, limits }, { 
     });
     res.json({ ok: true });
   });
+  /** One team member: who they are, their role and what it allows, who added them, when they last worked here. */
+  app.get(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
+    const userId = uuid.parse(req.params.userId);
+    const m = await prisma.sellerMember.findUnique({
+      where: { storeId_userId: { storeId: req.storeId, userId } },
+      include: { user: { select: { id: true, name: true, email: true, phone: true, avatarUrl: true } }, storeRole: { select: { id: true, name: true, permissions: true } } },
+    });
+    if (!m) throw new DomainError('Team member not found', 404);
+    const people = await prisma.user.findMany({ where: { id: { in: [m.addedBy, m.pausedBy].filter(Boolean) } }, select: { id: true, name: true } });
+    const nameOf = (id) => people.find((p) => p.id === id)?.name ?? null;
+    const granted = m.role === 'OWNER' ? storePermissionKeys : normalizeStorePermissions(m.storeRole?.permissions ?? []);
+    res.json({
+      member: {
+        ...m.user, role: m.role, roleId: m.storeRole?.id ?? null, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null,
+        can: storePermissions.filter((p) => granted.includes(p.key)).map((p) => ({ key: p.key, group: p.group, label: p.label })),
+        since: m.createdAt, addedBy: nameOf(m.addedBy), lastActiveAt: m.lastActiveAt, pausedAt: m.pausedAt, pausedBy: nameOf(m.pausedBy),
+      },
+    });
+  });
+  /** Pauses a team member (they keep their role but can't open the store until resumed), or resumes them. */
+  const setPaused = async (req, res, paused) => {
+    const userId = uuid.parse(req.params.userId);
+    const m = await transaction(prisma, (tx) => teamMembers.setPaused(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user, paused }));
+    res.json({ ok: true, pausedAt: m.pausedAt });
+  };
+  app.post(`${base}/staff/:userId/pause`, sellerOnly, owner, async (req, res) => setPaused(req, res, true));
+  app.post(`${base}/staff/:userId/resume`, sellerOnly, owner, async (req, res) => setPaused(req, res, false));
   app.delete(`${base}/staff/:userId`, sellerOnly, owner, async (req, res) => {
     const userId = uuid.parse(req.params.userId);
-    const { count } = await prisma.sellerMember.deleteMany({ where: { storeId: req.storeId, userId, role: 'STAFF' } });
-    if (!count) throw new DomainError('Staff member not found', 404);
-    await audit(prisma, { actorId: req.user.id, action: 'seller.staff-removed', entityType: 'store', entityId: req.storeId, metadata: { userId } });
+    await transaction(prisma, (tx) => teamMembers.remove(tx, { kind: 'store', teamId: req.storeId, teamName: req.store.name, userId, actor: req.user }));
     res.json({ ok: true });
   });
 }

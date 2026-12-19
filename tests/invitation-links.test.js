@@ -176,6 +176,12 @@ describe('sending again, expiry, withdrawal and declining', () => {
     const other = await ctx.register('seller', { storeName: 'Not Theirs' });
     await ctx.approveAll();
     expect((await other.agent.post(`/api/seller/invitations/${id}/resend`).send({})).status).toBe(404);
+    // After 10 sends, neither "Send again" nor inviting the address again sends another email.
+    await ctx.prisma.teamInvitation.update({ where: { id }, data: { sends: 10, sentAt: new Date(Date.now() - 120_000) } });
+    const mails = await ctx.prisma.emailOutbox.count({ where: { to: address } });
+    expect((await owner.agent.post(`/api/seller/invitations/${id}/resend`).send({})).status).toBe(429);
+    expect((await inviteToStore(address)).status).toBe(429);
+    expect(await ctx.prisma.emailOutbox.count({ where: { to: address } })).toBe(mails);
   });
 
   it('an expired link says so and can’t be used; a withdrawn one neither', async () => {

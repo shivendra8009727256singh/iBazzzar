@@ -3,14 +3,14 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { UserPlus, Layers, Pencil, LogOut } from 'lucide-react';
+import { UserPlus, Layers, Pencil, LogOut, Pause, Play } from 'lucide-react';
 import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { api, post, patch, del } from '@/lib/api';
-import { formatDate, formatMoney, rupeesToPaise } from '@/lib/format';
+import { formatDate, formatMoney, lastActive, rupeesToPaise } from '@/lib/format';
 import { useSession } from '@/components/providers';
 import { Alert, Badge, Button, ConfirmButton, Field, Input, PageHeader, Select, Spinner, useFormErrors } from '@/components/ui';
 
-type Overview = { role: string; organization: { approvalThresholdPaise: number }; members: { id: string; name: string; email: string; role: string; since: string; departmentId: string | null }[] };
+type Overview = { role: string; organization: { approvalThresholdPaise: number }; members: { id: string; name: string; email: string; role: string; since: string; departmentId: string | null; lastActiveAt: string | null; pausedAt: string | null }[] };
 type Dept = { id: string; name: string; monthlyBudgetPaise: number; members: number; spentThisMonthPaise: number };
 const ROLE_HELP: Record<string, string> = { OWNER: 'Manages the team and settings; can approve anything', APPROVER: 'Approves purchase orders (not their own)', BUYER: 'Requests quotes and places approved orders' };
 
@@ -110,7 +110,11 @@ export default function TeamPage() {
           <div className="table-wrap border-0"><table className="table"><thead><tr><th>Member</th><th>Role</th><th>Department</th><th>Since</th>{owner && <th />}</tr></thead>
             <tbody>{data.members.map((m) => (
               <tr key={m.id}>
-                <td><p className="font-semibold">{m.name}{m.id === user?.id && <Badge tone="neutral" className="ml-2">You</Badge>}</p><p className="text-xs text-muted">{m.email}</p></td>
+                <td>
+                  <p className="font-semibold">{m.name}{m.id === user?.id && <Badge tone="neutral" className="ml-2">You</Badge>}{m.pausedAt && <Badge tone="warning" className="ml-2">Paused</Badge>}</p>
+                  <p className="text-xs text-muted">{m.email}</p>
+                  {owner && m.role !== 'OWNER' && <p className="text-xs text-muted">{m.lastActiveAt ? lastActive(m.lastActiveAt) : 'Hasn’t opened the account yet'}</p>}
+                </td>
                 <td>{owner && m.role !== 'OWNER' ? <select aria-label={`Role for ${m.name}`} className="input min-h-[36px] py-1 w-auto" value={m.role} onChange={async (e) => { await patch(`/business/members/${m.id}`, { role: e.target.value }); refetch(); }}><option value="BUYER">Buyer</option><option value="APPROVER">Approver</option></select> : <Badge tone={m.role === 'OWNER' ? 'gold' : 'default'}>{m.role.toLowerCase()}</Badge>}<p className="text-xs text-muted mt-1">{ROLE_HELP[m.role]}</p></td>
                 <td>{owner && depts?.departments.length ? (
                   <select aria-label={`Department for ${m.name}`} className="input min-h-[36px] py-1 w-auto" value={m.departmentId ?? ''} onChange={async (e) => { await patch(`/business/members/${m.id}/department`, { departmentId: e.target.value || null }); refetch(); refetchDepts(); }}>
@@ -118,7 +122,14 @@ export default function TeamPage() {
                   </select>
                 ) : <span className="text-sm">{depts?.departments.find((d) => d.id === m.departmentId)?.name ?? '—'}</span>}</td>
                 <td>{formatDate(m.since)}</td>
-                {owner && <td>{m.role !== 'OWNER' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} confirmLabel="Remove" onConfirm={async () => { await del(`/business/members/${m.id}`); refetch(); }}>Remove</ConfirmButton>}</td>}
+                {owner && <td>{m.role !== 'OWNER' && (
+                  <span className="flex flex-wrap gap-1 justify-end">
+                    {m.pausedAt
+                      ? <ConfirmButton variant="ghost" title={`Resume ${m.name}?`} body="They can open this business account again with their role." confirmLabel="Resume" onConfirm={async () => { await post(`/business/members/${m.id}/resume`); toast.success(`${m.name} can work in the account again`); refetch(); }}><Play size={14} />Resume</ConfirmButton>
+                      : <ConfirmButton variant="ghost" title={`Pause ${m.name}?`} body="They can’t open this business account, ask for quotes or order until you resume them. Their role stays, and they’ll be told." confirmLabel="Pause" onConfirm={async () => { await post(`/business/members/${m.id}/pause`); toast.success(`${m.name} is paused`); refetch(); }}><Pause size={14} />Pause</ConfirmButton>}
+                    <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} body="They lose access at once and are told. Their own IBazzzar account stays." confirmLabel="Remove" onConfirm={async () => { await del(`/business/members/${m.id}`); refetch(); }}>Remove</ConfirmButton>
+                  </span>
+                )}</td>}
               </tr>
             ))}</tbody></table></div>
         </section>

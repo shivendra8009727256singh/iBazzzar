@@ -23,7 +23,8 @@ export async function notifyStoreOwners(db, storeId, message, { permission } = {
     return;
   }
   const members = await db.sellerMember.findMany({
-    where: { storeId, OR: [{ role: 'OWNER' }, ...(permission ? [{ storeRole: { permissions: { has: permission } } }] : [])] },
+    // Paused members aren't told about the store's work until they are resumed.
+    where: { storeId, OR: [{ role: 'OWNER' }, ...(permission ? [{ pausedAt: null, storeRole: { permissions: { has: permission } } }] : [])] },
     select: { userId: true },
   });
   for (const { userId } of members) await notify(db, userId, message);
@@ -31,6 +32,6 @@ export async function notifyStoreOwners(db, storeId, message, { permission } = {
 
 /** Notifies owners and approvers of a business account. */
 export async function notifyOrgApprovers(db, organizationId, message, { except } = {}) {
-  const people = await db.organizationMember.findMany({ where: { organizationId, role: { in: ['OWNER', 'APPROVER'] } }, select: { userId: true } });
+  const people = await db.organizationMember.findMany({ where: { organizationId, role: { in: ['OWNER', 'APPROVER'] }, pausedAt: null }, select: { userId: true } });
   for (const { userId } of people) if (userId !== except) await notify(db, userId, message);
 }

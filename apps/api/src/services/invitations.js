@@ -83,6 +83,8 @@ export async function invite(tx, { organizationId = null, storeId = null, email,
     // Inviting the same address again sends a fresh link (and the role chosen now), unless one just went out.
     const updated = pending.role !== role ? await tx.teamInvitation.update({ where: { id: pending.id }, data: { role } }) : pending;
     if (pending.sentAt && now - pending.sentAt < RESEND_AFTER_MS) return updated;
+    // The same cap as "Send again", so inviting the address over and over can't be used to flood its inbox.
+    if (pending.sends >= MAX_SENDS) throw new DomainError('This invitation has been sent many times. Withdraw it and check the email address.', 429);
     return sendLink(tx, updated, { teamName, roleName, inviter, existingUserId: existingUser?.id, resend: true });
   }
   if (await tx.teamInvitation.count({ where: { ...team, status: 'PENDING', expiresAt: { gt: now } } }) >= MAX_PENDING) {

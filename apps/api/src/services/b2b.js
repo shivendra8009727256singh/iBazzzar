@@ -13,7 +13,7 @@ export async function requireMembership(db, userId, organizationId, permission) 
     where: { organizationId_userId: { organizationId, userId } },
     include: { organization: true },
   });
-  if (!m) throw new DomainError('Choose a business account to continue', 403);
+  if (!m || m.pausedAt) throw new DomainError('Choose a business account to continue', 403);
   if (permission && !orgCan(m.role, permission)) throw new DomainError('Your role in this business account doesn’t allow this', 403);
   return m;
 }

@@ -1,10 +1,24 @@
 'use client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Building2, MailPlus, Store, Clock3 } from 'lucide-react';
+import { Building2, MailPlus, PauseCircle, Store, Clock3 } from 'lucide-react';
 import { api, post, del } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { Alert, Badge, Button, ConfirmButton } from './ui';
+import type { PausedTeam } from '@/lib/types';
+
+/** Teams whose owner has paused this person: they keep their place, but can't open the team until resumed. */
+export function PausedTeams({ teams }: { teams?: PausedTeam[] }) {
+  if (!teams?.length) return null;
+  return (
+    <Alert tone="warning" title={teams.length === 1 ? 'Your team access is paused' : 'Some of your team access is paused'}>
+      <span className="grid gap-1">
+        {teams.map((t) => <span key={`${t.kind}:${t.id}`}><PauseCircle size={15} className="inline mr-1.5 -mt-0.5" />The owner of <strong>{t.name}</strong> paused your access on {formatDate(t.since)}.</span>)}
+        <span>Your own account works as usual. Ask the owner when you need access again.</span>
+      </span>
+    </Alert>
+  );
+}
 
 type MyInvitation = { id: string; kind: 'business' | 'store'; team: string; role: string; invitedBy: string; expiresAt: string };
 export type PendingInvite = { id: string; email: string; role: string; sentAt: string; expiresAt: string; sends?: number };

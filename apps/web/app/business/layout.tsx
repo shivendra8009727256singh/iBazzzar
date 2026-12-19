@@ -7,6 +7,7 @@ import { post } from '@/lib/api';
 import { WorkspaceShell } from '@/components/workspace';
 import { useSession } from '@/components/providers';
 import { Empty, StatusBadge } from '@/components/ui';
+import { PausedTeams } from '@/components/team-invitations';
 
 const NAV = [
   { href: '/business', label: 'Overview', icon: LayoutDashboard, exact: true },
@@ -40,6 +41,7 @@ export default function BusinessLayout({ children }: { children: React.ReactNode
   return (
     <WorkspaceShell title="Business" nav={NAV} header={<OrgSwitcher />}
       gate={(u) => {
+        if (!u.organizations.length && u.pausedTeams?.some((t) => t.kind === 'business')) return <PausedTeams teams={u.pausedTeams.filter((t) => t.kind === 'business')} />;
         if (!u.organizations.length) return <div className="card"><Empty icon={<Building2 size={26} />} title="Set up a business account" body="Get wholesale prices, request quotations and manage purchase orders with your team." action={<Link href="/business/register" className="btn btn-primary">Add business details</Link>} /></div>;
         const org = u.organizations.find((o) => o.id === u.activeOrganizationId) ?? u.organizations[0];
         if (org.status !== 'APPROVED' && pathname !== '/business') return <div className="card"><Empty icon={<Building2 size={26} />} title="Verification in progress" body={<>We’re reviewing <strong>{org.name}</strong>. Quotations and wholesale checkout open once it’s approved.</>} action={<StatusBadge status={org.status} />} /></div>;

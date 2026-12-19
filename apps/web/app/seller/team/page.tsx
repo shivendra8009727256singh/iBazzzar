@@ -2,14 +2,15 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { KeyRound, Plus, RotateCcw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
+import { CheckCircle2, Clock3, KeyRound, Pause, Play, Plus, RotateCcw, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { api, del, patch, post } from '@/lib/api';
-import { formatDate } from '@/lib/format';
+import { formatDate, lastActive } from '@/lib/format';
 import { Avatar } from '@/components/profile-photo';
 import { PendingInvites, type PendingInvite } from '@/components/team-invitations';
 import { Alert, Badge, Button, Checkbox, ConfirmButton, Field, Input, Modal, PageHeader, Select, Spinner, Tabs, useFormErrors } from '@/components/ui';
 
-type Member = { id: string; name: string; email: string; avatarUrl: string | null; role: 'OWNER' | 'STAFF'; roleId: string | null; roleName: string | null; since: string };
+type Member = { id: string; name: string; email: string; avatarUrl: string | null; role: 'OWNER' | 'STAFF'; roleId: string | null; roleName: string | null; since: string; lastActiveAt: string | null; pausedAt: string | null };
+type MemberDetail = Omit<Member, 'lastActiveAt'> & { phone: string | null; lastActiveAt: string | null; addedBy: string | null; pausedBy: string | null; can: { key: string; group: string; label: string }[] };
 type RoleOption = { id: string; name: string; builtIn: boolean };
 type Permission = { key: string; group: string; label: string; needs?: string[] };
 type Role = { id: string; key: string | null; name: string; builtIn: boolean; description: string | null; permissions: string[]; customised: boolean; members: number };
@@ -107,6 +108,41 @@ function NewRole({ permissions, onCreated }: { permissions: Permission[]; onCrea
   );
 }
 
+/** When a member last worked in the store, for the team list. */
+const activity = (m: Pick<Member, 'role' | 'lastActiveAt'>) => (m.role === 'OWNER' ? null : m.lastActiveAt ? lastActive(m.lastActiveAt) : 'Hasn’t opened the store yet');
+
+/** One member's details: contact, role and what it allows, who added them, when they were last here. */
+function MemberDetails({ member, onClose }: { member: Member | null; onClose: () => void }) {
+  const detail = useQuery({ queryKey: ['seller-staff', member?.id], queryFn: () => api<{ member: MemberDetail }>(`/seller/staff/${member!.id}`), enabled: !!member });
+  const d = detail.data?.member;
+  const groups = d ? [...new Set(d.can.map((c) => c.group))] : [];
+  return (
+    <Modal open={!!member} onOpenChange={(o) => !o && onClose()} title={member?.name ?? ''} description={member?.email}>
+      {!d ? <Spinner /> : (
+        <div className="grid gap-4 text-[15px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt className="text-muted">Role</dt><dd><Badge tone="gold">{d.roleName}</Badge>{d.pausedAt && <Badge tone="warning" className="ml-2">Paused</Badge>}</dd>
+            {d.phone && <><dt className="text-muted">Mobile</dt><dd>{d.phone}</dd></>}
+            <dt className="text-muted">Joined</dt><dd>{formatDate(d.since)}{d.addedBy && d.role !== 'OWNER' ? ` · invited by ${d.addedBy}` : ''}</dd>
+            {d.role !== 'OWNER' && <><dt className="text-muted">Activity</dt><dd>{activity(d)}</dd></>}
+            {d.pausedAt && <><dt className="text-muted">Paused</dt><dd>{formatDate(d.pausedAt)}{d.pausedBy ? ` by ${d.pausedBy}` : ''}. They can’t open the store until you resume them.</dd></>}
+          </dl>
+          <div>
+            <p className="text-sm font-semibold mb-2">{d.role === 'OWNER' ? 'The owner can do everything, including the team, bank account and payouts.' : `As ${d.roleName} they can:`}</p>
+            {d.role !== 'OWNER' && groups.map((g) => (
+              <div key={g} className="mb-2">
+                <p className="text-xs uppercase tracking-wide text-muted mb-1">{g}</p>
+                <ul className="grid gap-1 text-sm">{d.can.filter((c) => c.group === g).map((c) => <li key={c.key} className="flex gap-2"><CheckCircle2 size={16} className="text-forest shrink-0 mt-0.5" />{c.label}</li>)}</ul>
+              </div>
+            ))}
+            {d.role !== 'OWNER' && <p className="hint">To change this, pick another role on the Team tab, or edit the role under Roles &amp; permissions.</p>}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export default function SellerTeamPage() {
   const [tab, setTab] = useState<'team' | 'roles'>('team');
   const team = useQuery({ queryKey: ['seller-staff'], queryFn: () => api<{ staff: Member[]; invitations: PendingInvite[]; roles: RoleOption[] }>('/seller/staff') });
@@ -114,6 +150,7 @@ export default function SellerTeamPage() {
   const [email, setEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('');
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<Member | null>(null);
   if (!team.data || !roles.data) return <Spinner />;
   const refresh = () => { team.refetch(); roles.refetch(); };
   const roleOptions = team.data.roles;
@@ -149,20 +186,30 @@ export default function SellerTeamPage() {
                 <li key={m.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
                   <span className="flex items-center gap-3 min-w-0 flex-1 basis-60">
                     <Avatar name={m.name} url={m.avatarUrl} className="size-10 bg-emerald text-gold-light text-xs" />
-                    <span className="min-w-0"><strong className="block truncate">{m.name}</strong><span className="block text-xs text-muted truncate">{m.email} · joined {formatDate(m.since)}</span></span>
+                    <span className="min-w-0">
+                      <button type="button" className="font-semibold block truncate max-w-full text-left hover:underline" onClick={() => setOpen(m)}>{m.name}</button>
+                      <span className="block text-xs text-muted truncate">{m.email} · joined {formatDate(m.since)}</span>
+                      {m.role === 'STAFF' && <span className="flex items-center gap-1 text-xs text-muted mt-0.5"><Clock3 size={12} />{activity(m)}</span>}
+                    </span>
                   </span>
                   <span className="flex items-center gap-2 flex-wrap">
+                    {m.pausedAt && <Badge tone="warning">Paused</Badge>}
                     {m.role === 'OWNER' ? <Badge tone="gold">Owner</Badge> : (
                       <Select aria-label={`Role for ${m.name}`} className="min-h-[40px] py-1 w-auto max-w-[220px]" value={m.roleId ?? ''}
                         onChange={async (e) => { try { await patch(`/seller/staff/${m.id}`, { roleId: e.target.value }); toast.success(`${m.name}’s role changed`); refresh(); } catch (err) { toast.error((err as Error).message); } }}>
                         {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                       </Select>
                     )}
+                    <Button variant="ghost" size="sm" onClick={() => setOpen(m)}>Details</Button>
+                    {m.role === 'STAFF' && (m.pausedAt
+                      ? <ConfirmButton variant="ghost" title={`Resume ${m.name}?`} body={`They can open the store again with their role (${m.roleName}).`} confirmLabel="Resume" onConfirm={async () => { await post(`/seller/staff/${m.id}/resume`); toast.success(`${m.name} can work in the store again`); refresh(); }}><Play size={14} />Resume</ConfirmButton>
+                      : <ConfirmButton variant="ghost" title={`Pause ${m.name}?`} body="They can’t open the store until you resume them, for example while they’re on leave. Their role stays as it is, and they’ll be told." confirmLabel="Pause" onConfirm={async () => { await post(`/seller/staff/${m.id}/pause`); toast.success(`${m.name} is paused`); refresh(); }}><Pause size={14} />Pause</ConfirmButton>)}
                     {m.role === 'STAFF' && <ConfirmButton variant="ghost" danger title={`Remove ${m.name}?`} body="They lose access to this store at once. Their own IBazzzar account stays." confirmLabel="Remove" onConfirm={async () => { await del(`/seller/staff/${m.id}`); toast.success(`${m.name} removed`); refresh(); }}>Remove</ConfirmButton>}
                   </span>
                 </li>
               ))}
             </ul>
+            <MemberDetails member={open} onClose={() => setOpen(null)} />
             {!staffCount && <p className="px-5 pb-5 pt-1 text-sm text-muted flex items-center gap-2"><Users size={16} />Just you so far. Invite someone above to share the work.</p>}
           </section>
         </div>

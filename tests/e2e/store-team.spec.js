@@ -88,6 +88,33 @@ test('a store team member sees only what their role allows, and the owner contro
     await expect(after.getByRole('link', { name: 'Quotation requests' })).toBeVisible();
     await expect(after.getByRole('link', { name: 'Orders', exact: true })).toHaveCount(0);
 
+    // The owner sees when they were last here and opens their details.
+    await owner.reload();
+    const row = owner.getByRole('listitem').filter({ hasText: 'Arjun Mehta' });
+    await expect(row.getByText(/^Active now$/)).toBeVisible();
+    await row.getByRole('button', { name: 'Details' }).click();
+    const details = owner.getByRole('dialog');
+    await expect(details.getByText('As Quotes desk they can:')).toBeVisible();
+    await expect(details.getByText('Send quotations, reply to buyers and confirm purchase orders')).toBeVisible();
+    await expect(details.getByText(`invited by Neha Kapoor`)).toBeVisible();
+    await owner.keyboard.press('Escape');
+
+    // Paused: the member is told and can't open the store; resumed: back with the same role.
+    await row.getByRole('button', { name: 'Pause' }).click();
+    await owner.getByRole('dialog').getByRole('button', { name: 'Pause' }).click();
+    await expect(owner.getByText('Arjun Mehta is paused')).toBeVisible();
+    await expect(row.getByText('Paused', { exact: true })).toBeVisible();
+    await mate.goto('/seller');
+    await expect(mate.getByText('Your team access is paused')).toBeVisible();
+    await expect(mate.getByRole('complementary', { name: 'Seller hub menu' }).getByRole('link', { name: 'Quotation requests' })).toHaveCount(0);
+    await mate.goto('/account');
+    await expect(mate.getByText(/paused your access on/)).toBeVisible();
+    await row.getByRole('button', { name: 'Resume' }).click();
+    await owner.getByRole('dialog').getByRole('button', { name: 'Resume' }).click();
+    await expect(owner.getByText('Arjun Mehta can work in the store again')).toBeVisible();
+    await mate.goto('/seller');
+    await expect(mate.getByRole('complementary', { name: 'Seller hub menu' }).getByRole('link', { name: 'Quotation requests' })).toBeVisible();
+
     await ownerCtx.close();
     await mateCtx.close();
   } finally {

@@ -67,7 +67,15 @@ export function loadSession(prisma) {
           prisma.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
         }
         req.session = session;
-        req.user = session.user;
+        req.user = withoutPausedTeams(session.user);
+        // Records when the person last worked in a store or business account (for its owner's team page), at most
+        // once per LAST_SEEN_EVERY_MS, never awaited.
+        req.touchMembership = (kind, m) => {
+          if (m.role === 'OWNER' || (m.lastActiveAt && Date.now() - m.lastActiveAt.getTime() < LAST_SEEN_EVERY_MS)) return;
+          const table = kind === 'store' ? prisma.sellerMember : prisma.organizationMember;
+          const where = kind === 'store' ? { storeId: m.storeId, userId: m.userId } : { organizationId: m.organizationId, userId: m.userId };
+          table.updateMany({ where, data: { lastActiveAt: new Date() } }).catch(() => {});
+        };
         req.staffRoles = session.user.roles.map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
         // Staff powers need a session that passed two-step sign-in. Until then the person is signed in as an ordinary
         // account and the console asks them to sign in again (with the code sent by email).
@@ -84,8 +92,27 @@ export function loadSession(prisma) {
   };
 }
 
+/**
+ * A paused team member keeps their place, but until the owner resumes them the team is left out of their memberships,
+ * so every seller and business route (and the menus) treat them as not on it. The paused teams are kept apart so the
+ * person can be told. Safe to call twice.
+ */
+export function withoutPausedTeams(user) {
+  if (user.pausedTeams) return user;
+  const stores = user.sellerMemberships ?? [];
+  const orgs = user.orgMemberships ?? [];
+  user.pausedTeams = [
+    ...stores.filter((m) => m.pausedAt).map((m) => ({ kind: 'store', id: m.storeId, name: m.store?.name ?? 'A store', since: m.pausedAt })),
+    ...orgs.filter((m) => m.pausedAt).map((m) => ({ kind: 'business', id: m.organizationId, name: m.organization ? m.organization.tradeName || m.organization.legalName : 'A business account', since: m.pausedAt })),
+  ];
+  if (user.sellerMemberships) user.sellerMemberships = stores.filter((m) => !m.pausedAt);
+  if (user.orgMemberships) user.orgMemberships = orgs.filter((m) => !m.pausedAt);
+  return user;
+}
+
 /** The account as the browser sees it. Credentials and lock counters never leave the server. */
 export function publicUser(user, session) {
+  withoutPausedTeams(user);
   const roles = (user.roles ?? []).map((r) => r.role).sort((a, b) => STAFF_ORDER.indexOf(a) - STAFF_ORDER.indexOf(b));
   const organizations = (user.orgMemberships ?? []).map((m) => ({ id: m.organization.id, name: m.organization.tradeName || m.organization.legalName, status: m.organization.status, role: m.role }));
   const stores = (user.sellerMemberships ?? []).map((m) => ({ id: m.store.id, name: m.store.name, slug: m.store.slug, status: m.store.status, role: m.role, roleName: m.role === 'OWNER' ? 'Owner' : m.storeRole?.name ?? null, permissions: storeMemberPermissions(m) }));
@@ -95,7 +122,7 @@ export function publicUser(user, session) {
     // Staff: whether this session still has to pass the emailed sign-in code (one from before email codes).
     mfaRequired: roles.length > 0 && !session?.mfaVerifiedAt,
     staffRole: roles[0] ?? null, staffRoleLabel: roles[0] ? staffRoles[roles[0]].label : null, roles,
-    organizations, stores,
+    organizations, stores, pausedTeams: user.pausedTeams ?? [],
     activeOrganizationId: session?.activeOrganizationId && organizations.some((o) => o.id === session.activeOrganizationId) ? session.activeOrganizationId : organizations[0]?.id ?? null,
     activeStoreId: session?.activeStoreId && stores.some((s) => s.id === session.activeStoreId) ? session.activeStoreId : stores[0]?.id ?? null,
   };
@@ -129,6 +156,7 @@ export const requireSeller = ({ owner = false, approved = true } = {}) => (req, 
   req.storeId = m.storeId;
   req.sellerRole = m.role;
   req.sellerPermissions = storeMemberPermissions(m);
+  req.touchMembership?.('store', m);
   next();
 };
 
@@ -164,6 +192,7 @@ export const requireBusiness = (permission, { approved = false } = {}) => (req, 
   if (approved && m.organization.status !== 'APPROVED') throw new DomainError('Your business account is awaiting verification', 403);
   req.organizationId = m.organizationId;
   req.orgRole = m.role;
+  req.touchMembership?.('business', m);
   next();
 };
 

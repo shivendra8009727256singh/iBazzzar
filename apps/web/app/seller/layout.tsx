@@ -7,6 +7,7 @@ import { post } from '@/lib/api';
 import { WorkspaceShell } from '@/components/workspace';
 import { useSession } from '@/components/providers';
 import { Empty } from '@/components/ui';
+import { PausedTeams } from '@/components/team-invitations';
 
 // `needs`: the store permission a page needs ('owner' for the owner's pages). Pages without it are for every member.
 const NAV = [
@@ -50,6 +51,7 @@ export default function SellerLayout({ children }: { children: React.ReactNode }
   return (
     <WorkspaceShell title="Seller hub" nav={nav} header={<StoreSwitcher />}
       gate={(u) => {
+        if (!u.stores.length && u.pausedTeams?.some((t) => t.kind === 'store')) return <PausedTeams teams={u.pausedTeams.filter((t) => t.kind === 'store')} />;
         if (!u.stores.length) return <div className="card"><Empty icon={<Store size={26} />} title="Open your IBazzzar store" body="Apply with your store and tax details. We review applications before you can list products." action={<Link href="/seller/register" className="btn btn-primary">Apply to sell</Link>} /></div>;
         const store = u.stores.find((s) => s.id === u.activeStoreId) ?? u.stores[0];
         if (store.status !== 'APPROVED' && pathname !== '/seller') return <div className="card"><Empty icon={<Store size={26} />} title="Your application is under review" body="You’ll be able to list products once our team approves your store." /></div>;

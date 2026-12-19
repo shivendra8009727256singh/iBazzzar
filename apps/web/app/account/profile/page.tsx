@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { LogOut, Monitor, Smartphone } from 'lucide-react';
 import { deviceName, isMobileDevice } from '@ibazzzar/shared';
 import { api, del, post } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, lastActive } from '@/lib/format';
 import { useSession } from '@/components/providers';
 import { Badge, ConfirmButton, PageHeader, Spinner } from '@/components/ui';
 import { PrivacySection } from '@/components/privacy-section';
@@ -14,17 +14,6 @@ import { ChangePasswordCard, ProfileDetailsCard } from '@/components/profile-car
 
 type Device = { id: string; current: boolean; userAgent: string | null; createdAt: string; lastSeenAt: string };
 
-/** "Active now", "Active 12 min ago", "Active 3 hours ago", then a date. The server refreshes it every 5 minutes. */
-function lastActive(value: string) {
-  const min = Math.floor((Date.now() - new Date(value).getTime()) / 60_000);
-  if (min < 5) return 'Active now';
-  if (min < 60) return `Active ${min} min ago`;
-  if (min < 24 * 60) {
-    const hours = Math.floor(min / 60);
-    return `Active ${hours} hour${hours === 1 ? '' : 's'} ago`;
-  }
-  return `Last active ${formatDateTime(value)}`;
-}
 
 export default function ProfilePage() {
   const { user } = useSession();

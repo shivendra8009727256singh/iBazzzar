@@ -346,3 +346,12 @@ Joining a store team or a business account used to take five steps (sign up as a
 - The invitation still also waits in the person's account (My account → invitations), as before.
 - API: `GET /api/invitations/:token`, `POST /api/invitations/:token/join` (new account), `POST /api/invitations/:token/accept` (signed in), `POST /api/invitations/:token/decline`, `POST /api/seller/invitations/:id/resend`, `POST /api/business/invitations/:id/resend`. Migration `202612180002_invite_links` (additive: `tokenHash`, `sentAt`, `sends`; applied to the development database).
 - Tests: `tests/invitation-links.test.js` (13: new person, existing account, forwarded link, form checks, resend replaces the link, expiry, withdrawal, decline, business teams), `tests/e2e/join-link.spec.js` (new person joins from the link; existing account signs in and joins; a different account is asked to sign out; Send again replaces the link).
+
+## Team page: last active, details, pause (team feature, phase 3) — 2026-12-19
+- **Last active**: the team list shows when each member last worked in that store or business account (recorded at most every 5 minutes; visits elsewhere on IBazzzar don't count, and the owner isn't tracked).
+- **Pause / Resume** (owner only, store and business teams): a paused member keeps their role and their own account but can't open the team, from their next request, until resumed. They see "Your team access is paused" in the hub and on My account, and get no notices about the team's work meanwhile. The owner can't be paused (also a database rule).
+- **Details** (store teams): contact, role and what it allows, joined, invited by, last active, who paused them.
+- People are now **told** when they are paused, resumed or removed, and when a business role changes. Removing someone also moves their open sessions off the team.
+- Phase 2 review fix: inviting the same address again now obeys the 10-send limit, like "Send again".
+- API: `GET /api/seller/staff/:userId`, `POST /api/seller/staff/:userId/pause|resume`, `POST /api/business/members/:userId/pause|resume`; the signed-in user carries `pausedTeams`. Migration `202612180003_team_member_status` (additive: `pausedAt`, `pausedBy`, `lastActiveAt` on both member tables). Applied on 2026-12-19 to the database shared with the live site; any other database needs it before the new code runs. Older code ignores a pause.
+- Tests: `tests/team-members.test.js` (7), `tests/e2e/store-team.spec.js` (details, pause, resume).
